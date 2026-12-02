@@ -1,0 +1,33 @@
+{
+  "data": [
+    {
+      "id": "page-prototype",
+      "title": "管理端交互原型",
+      "type": "page",
+      "version": 1,
+      "createdAt": 1796228213000,
+      "canvasData": {
+        "x": 0,
+        "y": 0,
+        "group": 0,
+        "layoutSnapshot": {
+          "version": 1,
+          "contentHeight": 900,
+          "viewportWidth": 1440,
+          "sourceHash": "fnv1a-3b628321",
+          "measuredAt": 1796228734784
+        }
+      },
+      "devMetadata": {
+        "htmlSrc": "pages/prototype.html",
+        "interactions": []
+      }
+    }
+  ],
+  "config": {
+    "autoLayout": true,
+    "deviceType": "desktop",
+    "projectName": "口语训练管理端原型",
+    "designLibrary": null
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "@spoken/adapters",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@spoken/domain": "workspace:*",
+    "ali-oss": "^6.21.0",
+    "microsoft-cognitiveservices-speech-sdk": "^1.42.0"
+  }
+}

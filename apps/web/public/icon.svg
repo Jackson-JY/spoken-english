@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="口语训练">
+  <rect width="512" height="512" rx="112" fill="#1c5d52"/>
+  <rect x="196" y="92" width="120" height="220" rx="60" fill="#fff"/>
+  <path d="M140 252v20c0 72 52 126 116 126s116-54 116-126v-20M256 398v42M190 440h132" fill="none" stroke="#b0dfd4" stroke-width="28" stroke-linecap="round"/>
+  <path d="M226 164h60M226 212h60M226 260h36" fill="none" stroke="#2b8f7c" stroke-width="18" stroke-linecap="round"/>
+</svg>

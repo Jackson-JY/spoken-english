@@ -1,0 +1,13 @@
+:root{
+  --spoken-primary-50:#eef8f6;--spoken-primary-100:#d7efe9;--spoken-primary-200:#b0dfd4;--spoken-primary-300:#7ec9b9;--spoken-primary-400:#4aab96;--spoken-primary-500:#2b8f7c;--spoken-primary-600:#217464;--spoken-primary-700:#1c5d52;--spoken-primary-800:#194b43;--spoken-primary-900:#153e38;
+  --spoken-neutral-0:#ffffff;--spoken-neutral-25:#fbfcfc;--spoken-neutral-50:#f6f8f8;--spoken-neutral-100:#edf1f0;--spoken-neutral-200:#dde4e2;--spoken-neutral-300:#c3cfcc;--spoken-neutral-400:#8b9b97;--spoken-neutral-500:#64736f;--spoken-neutral-600:#46534f;--spoken-neutral-700:#303b38;--spoken-neutral-800:#202826;--spoken-neutral-900:#151b1a;
+  --spoken-background:var(--spoken-neutral-50);--spoken-foreground:var(--spoken-neutral-900);--spoken-card:var(--spoken-neutral-0);--spoken-card-foreground:var(--spoken-neutral-900);--spoken-popover:var(--spoken-neutral-0);--spoken-popover-foreground:var(--spoken-neutral-900);--spoken-primary:var(--spoken-primary-600);--spoken-primary-foreground:var(--spoken-neutral-0);--spoken-muted:var(--spoken-neutral-100);--spoken-muted-foreground:var(--spoken-neutral-500);--spoken-border:var(--spoken-neutral-200);--spoken-input:var(--spoken-neutral-200);--spoken-ring:var(--spoken-primary-400);
+  --spoken-radius-small:4px;--spoken-radius-medium:8px;--spoken-radius-large:16px;--radius-sm:4px;--radius-md:8px;--radius-lg:16px;--radius-full:9999px;
+  --state-success:#287a55;--state-warning:#9a6700;--state-error:#b4433d;--state-info:#356f92;
+  --font-sans:Inter,"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+.dark{
+  --spoken-background:#101615;--spoken-foreground:#edf3f1;--spoken-card:#18201e;--spoken-card-foreground:#edf3f1;--spoken-popover:#18201e;--spoken-popover-foreground:#edf3f1;--spoken-primary:var(--spoken-primary-300);--spoken-primary-foreground:#10201c;--spoken-muted:#202a27;--spoken-muted-foreground:#a6b5b0;--spoken-border:#2d3835;--spoken-input:#35423e;--spoken-ring:var(--spoken-primary-300);
+}
+body{font-family:var(--font-sans);background:var(--spoken-background);color:var(--spoken-foreground);}
+.font-title{font-family:var(--font-sans);font-weight:650;letter-spacing:-.01em;}

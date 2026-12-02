@@ -1,0 +1,34 @@
+{
+  "data": [
+    {
+      "id": "page-prototype",
+      "title": "用户端交互原型",
+      "type": "page",
+      "version": 1,
+      "createdAt": 1796228213000,
+      "canvasData": {
+        "x": 0,
+        "y": 0,
+        "group": 0,
+        "layoutSnapshot": {
+          "version": 1,
+          "contentHeight": 1099,
+          "viewportWidth": 375,
+          "sourceHash": "fnv1a-dee3f75c",
+          "measuredAt": 1796229236265
+        }
+      },
+      "devMetadata": {
+        "htmlSrc": "pages/prototype.html",
+        "interactions": []
+      }
+    }
+  ],
+  "config": {
+    "autoLayout": true,
+    "deviceType": "mobile",
+    "projectName": "口语训练用户端原型",
+    "designLibrary": null,
+    "visualEditorEnabled": false
+  }
+}

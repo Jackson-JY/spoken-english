@@ -1,0 +1,23 @@
+{
+  "name": "@spoken/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./processor": "./src/processor.ts"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@spoken/adapters": "workspace:*",
+    "@spoken/db": "workspace:*",
+    "@spoken/domain": "workspace:*"
+  }
+}

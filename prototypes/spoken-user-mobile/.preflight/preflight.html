@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Preflight</title>
+    <style id="theme-vars">
+:root{
+  --spoken-primary-50:#eef8f6;--spoken-primary-100:#d7efe9;--spoken-primary-200:#b0dfd4;--spoken-primary-300:#7ec9b9;--spoken-primary-400:#4aab96;--spoken-primary-500:#2b8f7c;--spoken-primary-600:#217464;--spoken-primary-700:#1c5d52;--spoken-primary-800:#194b43;--spoken-primary-900:#153e38;
+  --spoken-neutral-0:#ffffff;--spoken-neutral-25:#fbfcfc;--spoken-neutral-50:#f6f8f8;--spoken-neutral-100:#edf1f0;--spoken-neutral-200:#dde4e2;--spoken-neutral-300:#c3cfcc;--spoken-neutral-400:#8b9b97;--spoken-neutral-500:#64736f;--spoken-neutral-600:#46534f;--spoken-neutral-700:#303b38;--spoken-neutral-800:#202826;--spoken-neutral-900:#151b1a;
+  --spoken-background:var(--spoken-neutral-50);--spoken-foreground:var(--spoken-neutral-900);--spoken-card:var(--spoken-neutral-0);--spoken-card-foreground:var(--spoken-neutral-900);--spoken-popover:var(--spoken-neutral-0);--spoken-popover-foreground:var(--spoken-neutral-900);--spoken-primary:var(--spoken-primary-600);--spoken-primary-foreground:var(--spoken-neutral-0);--spoken-muted:var(--spoken-neutral-100);--spoken-muted-foreground:var(--spoken-neutral-500);--spoken-border:var(--spoken-neutral-200);--spoken-input:var(--spoken-neutral-200);--spoken-ring:var(--spoken-primary-400);
+  --spoken-radius-small:4px;--spoken-radius-medium:8px;--spoken-radius-large:16px;--radius-sm:4px;--radius-md:8px;--radius-lg:16px;--radius-full:9999px;
+  --state-success:#287a55;--state-warning:#9a6700;--state-error:#b4433d;--state-info:#356f92;
+  --font-sans:Inter,"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+}
+.dark{
+  --spoken-background:#101615;--spoken-foreground:#edf3f1;--spoken-card:#18201e;--spoken-card-foreground:#edf3f1;--spoken-popover:#18201e;--spoken-popover-foreground:#edf3f1;--spoken-primary:var(--spoken-primary-300);--spoken-primary-foreground:#10201c;--spoken-muted:#202a27;--spoken-muted-foreground:#a6b5b0;--spoken-border:#2d3835;--spoken-input:#35423e;--spoken-ring:var(--spoken-primary-300);
+}
+body{font-family:var(--font-sans);background:var(--spoken-background);color:var(--spoken-foreground);}
+.font-title{font-family:var(--font-sans);font-weight:650;letter-spacing:-.01em;}
+
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.1/dist/index.global.js"></script>
+    <script src="https://unpkg.com/lucide@1.8.0/dist/umd/lucide.min.js"></script>
+    <style type="text/tailwindcss">
+  @theme inline {
+    --color-background: var(--spoken-background);
+    --color-foreground: var(--spoken-foreground);
+    --color-card: var(--spoken-card);
+    --color-card-foreground: var(--spoken-card-foreground);
+    --color-popover: var(--spoken-popover);
+    --color-popover-foreground: var(--spoken-popover-foreground);
+    --color-primary: var(--spoken-primary);
+    --color-primary-foreground: var(--spoken-primary-foreground);
+    --color-muted: var(--spoken-muted);
+    --color-muted-foreground: var(--spoken-muted-foreground);
+    --color-border: var(--spoken-border);
+    --color-input: var(--spoken-input);
+    --color-ring: var(--spoken-ring);
+    --radius-sm: var(--spoken-radius-small);
+    --radius-md: var(--spoken-radius-medium);
+    --radius-lg: var(--spoken-radius-large);
+  }
+  @layer base {
+    body { background: var(--spoken-background); color: var(--spoken-foreground); }
+    td, th { @apply break-words; word-break: break-all; word-break: auto-phrase; }
+    th { @apply whitespace-nowrap; }
+  }
+    </style>
+    <style id="semantic-token-fallback">
+      .bg-background { background-color: var(--spoken-background); }
+      .text-background { color: var(--spoken-background); }
+      .border-background { border-color: var(--spoken-background); }
+      .ring-background { --tw-ring-color: var(--spoken-background); }
+      .bg-foreground { background-color: var(--spoken-foreground); }
+      .text-foreground { color: var(--spoken-foreground); }
+      .border-foreground { border-color: var(--spoken-foreground); }
+      .ring-foreground { --tw-ring-color: var(--spoken-foreground); }
+      .bg-card { background-color: var(--spoken-card); }
+      .text-card { color: var(--spoken-card); }
+      .border-card { border-color: var(--spoken-card); }
+      .ring-card { --tw-ring-color: var(--spoken-card); }
+      .bg-card-foreground { background-color: var(--spoken-card-foreground); }
+      .text-card-foreground { color: var(--spoken-card-foreground); }
+      .border-card-foreground { border-color: var(--spoken-card-foreground); }
+      .ring-card-foreground { --tw-ring-color: var(--spoken-card-foreground); }
+      .bg-popover { background-color: var(--spoken-popover); }
+      .text-popover { color: var(--spoken-popover); }
+      .border-popover { border-color: var(--spoken-popover); }
+      .ring-popover { --tw-ring-color: var(--spoken-popover); }
+      .bg-popover-foreground { background-color: var(--spoken-popover-foreground); }
+      .text-popover-foreground { color: var(--spoken-popover-foreground); }
+      .border-popover-foreground { border-color: var(--spoken-popover-foreground); }
+      .ring-popover-foreground { --tw-ring-color: var(--spoken-popover-foreground); }
+      .bg-primary { background-color: var(--spoken-primary); }
+      .text-primary { color: var(--spoken-primary); }
+      .border-primary { border-color: var(--spoken-primary); }
+      .ring-primary { --tw-ring-color: var(--spoken-primary); }
+      .bg-primary-foreground { background-color: var(--spoken-primary-foreground); }
+      .text-primary-foreground { color: var(--spoken-primary-foreground); }
+      .border-primary-foreground { border-color: var(--spoken-primary-foreground); }
+      .ring-primary-foreground { --tw-ring-color: var(--spoken-primary-foreground); }
+      .bg-muted { background-color: var(--spoken-muted); }
+      .text-muted { color: var(--spoken-muted); }
+      .border-muted { border-color: var(--spoken-muted); }
+      .ring-muted { --tw-ring-color: var(--spoken-muted); }
+      .bg-muted-foreground { background-color: var(--spoken-muted-foreground); }
+      .text-muted-foreground { color: var(--spoken-muted-foreground); }
+      .border-muted-foreground { border-color: var(--spoken-muted-foreground); }
+      .ring-muted-foreground { --tw-ring-color: var(--spoken-muted-foreground); }
+      .bg-border { background-color: var(--spoken-border); }
+      .text-border { color: var(--spoken-border); }
+      .border-border { border-color: var(--spoken-border); }
+      .ring-border { --tw-ring-color: var(--spoken-border); }
+      .bg-input { background-color: var(--spoken-input); }
+      .text-input { color: var(--spoken-input); }
+      .border-input { border-color: var(--spoken-input); }
+      .ring-input { --tw-ring-color: var(--spoken-input); }
+      .bg-ring { background-color: var(--spoken-ring); }
+      .text-ring { color: var(--spoken-ring); }
+      .border-ring { border-color: var(--spoken-ring); }
+      .ring-ring { --tw-ring-color: var(--spoken-ring); }
+    </style>
+    <style>
+      .no-scrollbar::-webkit-scrollbar { display: none; }
+      .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+      [data-icon] {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        -webkit-mask-size: contain;
+        mask-size: contain;
+        -webkit-mask-repeat: no-repeat;
+        mask-repeat: no-repeat;
+        -webkit-mask-position: center;
+        mask-position: center;
+        background-color: currentColor;
+      }
+    </style>
+</head>
+<body class="min-h-screen font-sans antialiased">
+    <main>
+    </main>
+    <script>lucide.createIcons();</script>
+</body>
+</html>

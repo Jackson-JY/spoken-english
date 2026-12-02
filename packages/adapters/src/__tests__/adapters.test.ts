@@ -1,0 +1,40 @@
+import { mkdtemp, readFile, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { LocalStorageDriver, MockAssessor, OssStorageDriver, TemplateCoach } from '../index.js';
+
+describe('storage and local providers', () => {
+  it('writes private local objects and prevents path traversal', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'spoken-storage-'));
+    const storage = new LocalStorageDriver(directory);
+    await storage.put('user/attempt/audio.webm', Buffer.from('audio'), 'audio/webm');
+    expect((await storage.get('user/attempt/audio.webm')).buffer.toString()).toBe('audio');
+    expect((await stat(join(directory, 'user/attempt/audio.webm'))).mode & 0o077).toBe(0);
+    expect((await readFile(join(directory, 'user/attempt/audio.webm'))).toString()).toBe('audio');
+    await expect(storage.get('../outside')).rejects.toThrow('escapes');
+  });
+
+  it('fails clearly when OSS is selected without credentials', async () => {
+    await expect(OssStorageDriver.create({})).rejects.toThrow('OSS storage requires');
+  });
+
+  it('labels mock results explicitly and never bills them to Azure', async () => {
+    const result = await new MockAssessor().assess({ audioPath: 'unused.wav', audioMs: 1200, mode: 'conversation', textAnswer: 'I went home' });
+    expect(result.provider).toBe('mock');
+    expect(result.billingStatus).toBe('not_billed');
+    expect(result.words).toHaveLength(3);
+    expect(result.rawResult).toMatchObject({ mock: true });
+  });
+
+  it('provides template coaching that remains within the one-action contract', async () => {
+    const result = await new TemplateCoach().coach({
+      mode: 'conversation', promptEn: 'What did you do yesterday?', transcript: 'I go home yesterday',
+      transcriptSource: 'raw', hasAudioAssessment: false,
+      objective: { target: 'tense:past', tags: ['tense'], reason: 'test', difficulty: 'easy' },
+    });
+    expect(result.errors[0]?.correction).toBe('I went');
+    expect(result.next_action).toBe('reanswer_same_question');
+    expect(result.provider).toBe('template');
+  });
+});
