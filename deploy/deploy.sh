@@ -30,7 +30,7 @@ mkdir -p deploy/web
 
 if [ "${1:-}" != "--skip-web" ]; then
   echo "==> 构建前端产物到 deploy/web"
-  docker compose --profile build run --rm web-build
+  docker compose --profile build run --rm --build web-build
 fi
 
 echo "==> 构建并重启 api / worker"
