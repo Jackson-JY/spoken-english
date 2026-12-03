@@ -14,15 +14,21 @@ RUN pnpm install --frozen-lockfile
 FROM deps AS web-dist
 RUN pnpm --filter @spoken/web build
 
-FROM node:22-bookworm-slim AS runtime
+FROM node:22-bookworm-slim AS api-runtime
 ENV NODE_ENV=production \
     NODE_OPTIONS=--no-experimental-websocket
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=deps /app /app
 RUN mkdir -p /data/storage && chown -R node:node /data
 USER node
 EXPOSE 3000
 CMD ["./node_modules/.bin/tsx", "apps/api/src/index.ts"]
+
+# worker 额外安装 ffmpeg，用于上传音频转码；api 镜像不承载转码
+FROM api-runtime AS worker-runtime
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+USER node
+CMD ["./node_modules/.bin/tsx", "apps/worker/src/index.ts"]
