@@ -2,7 +2,7 @@ import { mkdtemp, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { LocalStorageDriver, MockAssessor, OssStorageDriver, TemplateCoach } from '../index.js';
+import { LocalStorageDriver, MockAssessor, OpenAICompatibleCoach, OssStorageDriver, TemplateCoach } from '../index.js';
 
 describe('storage and local providers', () => {
   it('writes private local objects and prevents path traversal', async () => {
@@ -36,5 +36,31 @@ describe('storage and local providers', () => {
     expect(result.errors[0]?.correction).toBe('I went');
     expect(result.next_action).toBe('reanswer_same_question');
     expect(result.provider).toBe('template');
+  });
+
+  it('normalizes drifted model output instead of discarding the response', async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      choices: [{ message: { content: JSON.stringify({
+        summary: 'Good effort.',
+        errors: [{ type: 'topic_deviation', quote: 'discuss about', correction: 'discuss', why_zh: 'discuss 是及物动词。' }],
+        improved_answer_en: 'I discussed the budget.',
+        next_action: 'next_question',
+      }) } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+    try {
+      const coach = new OpenAICompatibleCoach({ baseUrl: 'https://example.test/v1', apiKey: 'test', model: 'test' });
+      const result = await coach.coach({
+        mode: 'conversation', promptEn: 'What did you discuss?', transcript: 'I discuss about the budget.',
+        transcriptSource: 'raw', hasAudioAssessment: false,
+        objective: { target: 'collocation:discuss', tags: ['collocation'], reason: 'test', difficulty: 'easy' },
+      });
+      expect(result.provider).toBe('openai');
+      expect(result.fallback).toBe(false);
+      expect(result.ack).toBe('Good effort.');
+      expect(result.errors[0]).toMatchObject({ type: 'word_choice', evidence: 'unverified' });
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });

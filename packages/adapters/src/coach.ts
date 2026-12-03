@@ -46,6 +46,57 @@ export class TemplateCoach implements CoachProvider {
   }
 }
 
+const ERROR_TYPES = ['part_of_speech', 'collocation', 'tense', 'structure', 'pronunciation', 'word_choice'];
+const NEXT_ACTIONS = ['reanswer_same_question', 'answer_followup', 'next_question', 'finish_day'];
+const EVIDENCE = ['text', 'audio', 'unverified'];
+
+function asText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** 模型常漂移字段名与枚举，先归一化再用 schema 校验，避免整段反馈被丢弃。 */
+function normalizeTurn(input: unknown, request: CoachRequest): unknown {
+  if (!input || typeof input !== 'object') return input;
+  const raw = input as Record<string, unknown>;
+  const fallbackEvidence = request.hasAudioAssessment ? 'audio' : 'unverified';
+  const errors = (Array.isArray(raw.errors) ? raw.errors : [])
+    .map((item) => (item && typeof item === 'object' ? item as Record<string, unknown> : {}))
+    .map((item) => ({
+      type: ERROR_TYPES.includes(asText(item.type)) ? asText(item.type) : 'word_choice',
+      quote: asText(item.quote),
+      correction: asText(item.correction),
+      why_zh: asText(item.why_zh).slice(0, 160),
+      ...(asText(item.chunk) ? { chunk: asText(item.chunk) } : {}),
+      evidence: EVIDENCE.includes(asText(item.evidence)) ? asText(item.evidence) : fallbackEvidence,
+    }))
+    .filter((item) => item.quote && item.correction)
+    .slice(0, 2);
+  const star = raw.star_feedback && typeof raw.star_feedback === 'object' ? raw.star_feedback as Record<string, unknown> : null;
+  return {
+    ack: asText(raw.ack) || asText(raw.summary) || '已收到这次回答，下面给出一个优先改进点。',
+    errors,
+    improved_answer_en: asText(raw.improved_answer_en) || request.transcript.slice(0, 1000),
+    ...(asText(raw.role_reply_en) ? { role_reply_en: asText(raw.role_reply_en) } : {}),
+    ...(asText(raw.followup_question_en) ? { followup_question_en: asText(raw.followup_question_en) } : {}),
+    ...(asText(raw.next_question_en) ? { next_question_en: asText(raw.next_question_en) } : {}),
+    ...(Array.isArray(raw.next_question_reference_points)
+      ? { next_question_reference_points: raw.next_question_reference_points.filter((point) => typeof point === 'string').slice(0, 4) }
+      : {}),
+    ...(star ? {
+      star_feedback: {
+        missing: Array.isArray(star.missing)
+          ? star.missing.filter((item) => ['situation', 'task', 'action', 'result'].includes(String(item)))
+          : [],
+        pending_result: Boolean(star.pending_result),
+      },
+    } : {}),
+    next_action: NEXT_ACTIONS.includes(asText(raw.next_action))
+      ? asText(raw.next_action)
+      : (errors.length ? 'reanswer_same_question' : 'next_question'),
+    ...(['shaky', 'stable'].includes(asText(raw.mastery)) ? { mastery: asText(raw.mastery) } : {}),
+  };
+}
+
 export class OpenAICompatibleCoach implements CoachProvider {
   readonly name = 'openai';
   constructor(private readonly config: { baseUrl: string; apiKey: string; model: string; timeoutMs?: number }) {}
@@ -65,7 +116,7 @@ export class OpenAICompatibleCoach implements CoachProvider {
                 mode: request.mode, objective: request.objective, question: request.promptEn, transcript: request.transcript,
                 transcript_source: request.transcriptSource, has_audio_assessment: request.hasAudioAssessment,
                 recent_summaries: request.recentSummaries ?? [], correction_note: attempt > 0 ? String(lastError).slice(0, 300) : undefined,
-                schema: { ack: 'string', errors: '[{type,quote,correction,why_zh,chunk?,evidence}]', improved_answer_en: 'string', role_reply_en: 'string?', followup_question_en: 'string?', star_feedback: '{missing,pending_result}?', next_action: 'reanswer_same_question|answer_followup|next_question|finish_day', mastery: 'shaky|stable?' },
+                schema: { ack: 'string (required)', errors: '[{type:part_of_speech|collocation|tense|structure|pronunciation|word_choice, quote, correction, why_zh, chunk?, evidence:text|audio|unverified}]', improved_answer_en: 'string', role_reply_en: 'string?', followup_question_en: 'string?', star_feedback: '{missing: (situation|task|action|result)[], pending_result: boolean}?', next_action: 'reanswer_same_question|answer_followup|next_question|finish_day', mastery: 'shaky|stable?' },
               }) },
             ],
           }),
@@ -74,7 +125,7 @@ export class OpenAICompatibleCoach implements CoachProvider {
         const payload = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
         const content = payload.choices?.[0]?.message?.content;
         if (!content) throw new Error('Coach returned no content');
-        const turn = coachTurnSchema.parse(JSON.parse(stripJsonFence(content)));
+        const turn = coachTurnSchema.parse(normalizeTurn(JSON.parse(stripJsonFence(content)), request));
         if (!request.hasAudioAssessment) turn.errors = turn.errors.map((error) => error.type === 'pronunciation' ? { ...error, evidence: 'unverified' } : error);
         return { ...turn, provider: this.name, fallback: false };
       } catch (error) { lastError = error; }
