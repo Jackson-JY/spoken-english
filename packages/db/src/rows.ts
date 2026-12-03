@@ -1,7 +1,8 @@
 import type {
-  AnswerType, AttemptView, AuthUser, CoachOutput, EvalStatus, FluencyMetrics, Objective, QuestionSnapshot,
+  AnswerType, AttemptAnalysis, AttemptView, AuthUser, CoachOutput, EvalStatus, FluencyMetrics, Objective, QuestionSnapshot,
   Scores, SessionKind, SessionMode, SessionView, WordTiming,
 } from '@spoken/domain';
+import { buildL1Feedback, classifyQuestionType, completionPolicy } from '@spoken/domain';
 import type { SessionCursor } from '@spoken/domain';
 
 export interface UserRow {
@@ -74,6 +75,7 @@ export interface AttemptRow {
   billing_status: 'billable' | 'not_billed' | 'unknown';
   provider: string;
   coach: CoachOutput | null;
+  analysis?: AttemptAnalysis | null;
   error_message: string | null;
   submitted_at: Date | string;
   created_at: Date | string;
@@ -101,6 +103,8 @@ export function toAuthUser(row: UserRow): AuthUser {
 }
 
 export function toAttemptView(row: AttemptRow): AttemptView {
+  const analysis = row.analysis ?? null;
+  const feedback = analysis && row.coach ? buildL1Feedback({ ack: row.coach.ack, analysis }) : null;
   return {
     id: row.id, sessionId: row.session_id, sessionQuestionId: row.session_question_id,
     attemptNo: row.attempt_no, answerType: row.answer_type, hintRequested: row.hint_requested,
@@ -109,7 +113,7 @@ export function toAttemptView(row: AttemptRow): AttemptView {
     textAnswer: row.text_answer, rawTranscript: row.raw_transcript, revisedTranscript: row.revised_transcript,
     transcriptState: row.transcript_state, suspectedMisjudgement: row.suspected_misjudgement,
     scores: row.scores, provider: row.provider, billingStatus: row.billing_status, coach: row.coach,
-    words: row.words ?? [], fluency: row.fluency ?? null, errorMessage: row.error_message,
+    words: row.words ?? [], fluency: row.fluency ?? null, analysis, feedback, errorMessage: row.error_message,
     createdAt: isoDate(row.created_at), updatedAt: isoDate(row.updated_at),
   };
 }
@@ -118,6 +122,11 @@ export function toSessionView(bundle: SessionBundle): SessionView {
   const { session } = bundle;
   const current = bundle.questions.find((question) => question.id === session.cursor.sessionQuestionId);
   const primaryAction = session.cursor.pendingAction === 'retry' ? 'retry' : session.cursor.pendingAction === 'next' ? 'next' : 'answer';
+  const maxRounds = current && session.kind !== 'diagnostic'
+    ? Math.min(3, completionPolicy(classifyQuestionType({
+      mode: session.mode, objective: current.objective, origin: current.origin,
+    })).maxRounds) as 1 | 2 | 3
+    : 3;
   return {
     id: session.id, userId: session.user_id, mode: session.mode, kind: session.kind, status: session.status,
     completed: bundle.questions.filter((question) => question.status === 'done').length,
@@ -125,7 +134,7 @@ export function toSessionView(bundle: SessionBundle): SessionView {
     currentQuestion: session.status === 'completed' || !current ? null : {
       id: current.id, seq: current.seq, promptEn: current.question_snapshot.promptEn,
       ...(current.question_snapshot.referenceAnswer ? { referenceAnswer: current.question_snapshot.referenceAnswer } : {}),
-      objective: current.objective, round: session.cursor.round, maxRounds: 3, primaryAction,
+      objective: current.objective, round: session.cursor.round, maxRounds, primaryAction,
       ...(session.cursor.shownHint && current.question_snapshot.hint ? { hint: current.question_snapshot.hint } : {}),
     },
   };

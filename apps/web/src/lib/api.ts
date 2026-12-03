@@ -3,7 +3,9 @@ import type {
   AdminOverview,
   AdminUser,
   Attempt,
+  AttemptReport,
   AuditItem,
+  DailyReport,
   DashboardData,
   ErrorItem,
   HandbookItem,
@@ -147,10 +149,14 @@ export const api = {
       throw new ApiError('请先录音或填写文字回答。', 0, 'INVALID_INPUT');
     },
     get: (id: string) => apiFetch<{ attempt: Attempt }>(`/attempts/${encodeURIComponent(id)}`),
+    report: (id: string) => apiFetch<AttemptReport>(`/attempts/${encodeURIComponent(id)}/report`),
     revise: (id: string, revisedTranscript: string, suspectedMisjudgement: boolean) =>
       apiFetch<{ attempt: Attempt }>(`/attempts/${encodeURIComponent(id)}/transcript`, {
         method: 'PATCH', body: { revisedTranscript, suspectedMisjudgement },
       }),
+  },
+  reports: {
+    daily: (date: string) => apiFetch<DailyReport>(`/reports/daily?date=${encodeURIComponent(date)}`),
   },
   review: {
     list: () => apiFetch<{ items: ReviewItem[] }>('/review'),

@@ -1,4 +1,5 @@
 import type { AnswerType, CoachOutput, EvalStatus, PrimaryAction, SessionKind } from './contracts.js';
+import type { AttemptAnalysis } from './analysis.js';
 
 export const MAX_QUESTION_ROUNDS = 3 as const;
 export const terminalEvalStatuses: readonly EvalStatus[] = ['done', 'failed', 'quota_blocked', 'skipped'];
@@ -84,8 +85,13 @@ export function evaluationPrimaryAction(input: {
   round: number;
   evalStatus: EvalStatus;
   coach?: CoachOutput | null;
+  analysis?: AttemptAnalysis | null;
 }): Exclude<SessionCursor['pendingAction'], 'answer' | 'wait'> {
-  if (input.kind === 'diagnostic' || input.round >= MAX_QUESTION_ROUNDS || input.evalStatus !== 'done') return 'next';
+  if (input.kind === 'diagnostic' || input.evalStatus !== 'done') return 'next';
+  if (input.analysis) {
+    return input.analysis.completion.achieved || input.round >= input.analysis.completion.max_rounds ? 'next' : 'retry';
+  }
+  if (input.round >= MAX_QUESTION_ROUNDS) return 'next';
   const shouldRetry = (input.coach?.errors.length ?? 0) > 0 || input.coach?.next_action === 'reanswer_same_question';
   return shouldRetry ? 'retry' : 'next';
 }

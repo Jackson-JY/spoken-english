@@ -45,7 +45,7 @@ export interface SessionQuestion {
   referenceAnswer?: string;
   objective: Objective;
   round: number;
-  maxRounds: 3;
+  maxRounds: 1 | 2 | 3;
   primaryAction: 'answer' | 'retry' | 'next';
   hint?: string;
 }
@@ -113,6 +113,108 @@ export interface Fluency {
   diagnosis: 'within_range' | 'automation' | 'planning' | 'insufficient_data';
 }
 
+export type AnalysisDimension = 'content' | 'grammar' | 'vocabulary' | 'fluency' | 'pronunciation' | 'chunks' | 'communication' | 'technical';
+export type QuestionType = 'warmup' | 'chunk_retest' | 'grammar_drill' | 'fluency_drill' | 'daily_conversation' | 'workplace_dialogue' | 'technical_interview';
+
+export interface DimensionAssessment {
+  dimension: AnalysisDimension;
+  focus: 'primary' | 'secondary';
+  level: 'strong' | 'on_track' | 'needs_work' | 'not_assessed';
+  score: number | null;
+  note_zh: string;
+}
+
+export interface AnalysisError {
+  type: Correction['type'];
+  quote: string;
+  correction: string;
+  why_zh: string;
+  chunk?: string;
+  evidence: 'text' | 'audio' | 'unverified';
+  severity: 'p0' | 'p1';
+  recurring: boolean;
+  occurrences: number;
+  first_seen_at: string | null;
+}
+
+export interface ChunkUsage {
+  chunk: string;
+  level: number;
+  used: boolean;
+  note_zh?: string;
+}
+
+export interface ContentCoverage {
+  covered: number;
+  total: number;
+  points: Array<{ label_en: string; label_zh?: string; covered: boolean; note_zh?: string }>;
+}
+
+export interface TextFluency {
+  repetitions: string[];
+  restarts: string[];
+  self_corrections: string[];
+  filler_count: number;
+  incomplete_sentences: number;
+  overused_connectors: string[];
+  word_count: number;
+  avg_sentence_words: number;
+  coherence: 'clear' | 'partly_clear' | 'unclear' | 'insufficient_data';
+}
+
+export interface PronunciationAnalysis {
+  available: boolean;
+  low_score_words: Array<{ word: string; accuracy: number | null; start_ms: number; phonemes?: Array<{ p: string; accuracy: number }> }>;
+  suspected_words: Array<{ heard: string; likely: string; note_zh: string }>;
+  note_zh?: string;
+}
+
+export interface CommunicationCheck {
+  goal: string;
+  goal_zh?: string;
+  achieved: boolean;
+  note_zh?: string;
+}
+
+export interface TechnicalNote {
+  label_zh: string;
+  note_zh: string;
+}
+
+export interface AttemptAnalysis {
+  version: 1;
+  question_type: QuestionType;
+  dimensions: DimensionAssessment[];
+  content_coverage: ContentCoverage | null;
+  errors: AnalysisError[];
+  chunks: ChunkUsage[];
+  text_fluency: TextFluency;
+  pronunciation: PronunciationAnalysis;
+  communication: CommunicationCheck[];
+  technical: { notes: TechnicalNote[]; followup_questions: string[] };
+  positives: string[];
+  rule_explanation_zh: string | null;
+  fluency_tip_zh: string | null;
+  improved_answer_en: string;
+  completion: { achieved: boolean; reason_zh: string; round: number; max_rounds: number; policy_zh: string };
+  next_step: 'retry' | 'next';
+  generated_at: string;
+}
+
+export interface L1Feedback {
+  overall_en: string;
+  overall_zh: string;
+  dimensions: DimensionAssessment[];
+  positives: string[];
+  key_errors: AnalysisError[];
+  rule_explanation_zh: string | null;
+  improved_answer_en: string;
+  chunks: ChunkUsage[];
+  fluency_tip_zh: string | null;
+  technical_notes: TechnicalNote[];
+  next: { action: 'retry' | 'next'; label_zh: string; round: number; max_rounds: number };
+}
+
 export interface Attempt {
   id: string;
   sessionId: string;
@@ -134,9 +236,57 @@ export interface Attempt {
   coach: CoachFeedback | null;
   fluency: Fluency | null;
   words: WordTiming[];
+  analysis: AttemptAnalysis | null;
+  feedback: L1Feedback | null;
   errorMessage: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface RoundSnapshot {
+  round: number;
+  attemptId: string;
+  transcript: string;
+  wordCount: number;
+  targetSeconds: number | null;
+  contentCovered: number | null;
+  contentTotal: number | null;
+  errors: AnalysisError[];
+  fluency: Fluency | null;
+}
+
+export interface AttemptReport {
+  attempt: Attempt;
+  question: { key: string; promptEn: string; referenceAnswer?: string };
+  objective: Objective;
+  questionType: QuestionType;
+  maxRounds: number;
+  rounds: RoundSnapshot[];
+  corrections: Array<{ quote: string; correction: string; firstRound: number; lastRound: number; corrected: boolean }>;
+  wordCountDeltaPct: number | null;
+  contentRetention: number | null;
+}
+
+export interface DailyReport {
+  date: string;
+  sessions: { count: number; minutes: number };
+  questions: { total: number; completed: number };
+  attempts: Array<{
+    id: string; question: string; questionType: QuestionType; score: number | null; wordCount: number;
+    contentCoverage: ContentCoverage | null; completed: boolean | null;
+    keyErrors: AnalysisError[]; positives: string[]; improvedAnswer: string | null;
+    fluency: Fluency | null; createdAt: string;
+  }>;
+  averages: { score: number | null; accuracy: number | null; fluency: number | null; wpm: number | null };
+  trend: Array<{ date: string; attempts: number; score: number; audioMs: number }>;
+  errors: {
+    p0: Array<{ id: string; kind: string; label: string; mastery: string; occurrences: number }>;
+    p1: Array<{ id: string; kind: string; label: string; mastery: string; occurrences: number }>;
+    mastered: Array<{ id: string; kind: string; label: string; mastery: string; occurrences: number }>;
+  };
+  chunks: Array<{ chunk: string; level: number; uses: number; lastSeen: string }>;
+  review: ReviewItem[];
+  nextDayPlan: string[];
 }
 
 export interface ReviewItem {

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import {
-  addUtcDays, applySessionAction, assertAttemptAllowed, completeReviewStage, computeFluency, createReviewSchedule,
+  addUtcDays, applySessionAction, assertAttemptAllowed, buildAttemptAnalysis, classifyQuestionType, completeReviewStage, compareRounds,
+  completionPolicy, computeFluency, countWords, createReviewSchedule, errorFingerprint, evaluationPrimaryAction,
+  getBaselineQuestion, planNextQuestion, questionSnapshotSchema, targetSecondsForRound,
   REVIEW_INTERVALS_DAYS,
-  evaluationPrimaryAction, getBaselineQuestion, planNextQuestion, questionSnapshotSchema,
   type AnswerType, type AttemptView, type AuthUser, type CoachError, type CoachOutput,
-  type FluencyMetrics, type PlannedQuestion, type QuestionSnapshot, type Scores, type SessionCursor,
+  type FluencyMetrics, type Objective, type PlannedQuestion, type QuestionSnapshot, type Scores, type SessionCursor,
   type SessionKind, type SessionMode, type SessionView, type WordTiming,
 } from '@spoken/domain';
 import type { SpokenDatabase } from './context.js';
@@ -246,6 +247,116 @@ export class Store {
       from error_items e where e.user_id = $1 order by e.last_seen desc`, [userId]);
   }
 
+  async attemptReport(userId: string, attemptId: string): Promise<Record<string, unknown> | undefined> {
+    const attempt = await this.attemptView(userId, attemptId);
+    if (!attempt) return undefined;
+    const [question, session, rows] = await Promise.all([
+      this.db.one<SessionQuestionRow>('select * from session_questions where id = $1 and user_id = $2', [attempt.sessionQuestionId, userId]),
+      this.db.one<SessionRow>('select * from sessions where id = $1 and user_id = $2', [attempt.sessionId, userId]),
+      this.db.query<AttemptRow>(`select a.*, e.words, e.fluency from attempts a
+        left join attempt_evals e on e.attempt_id = a.id and e.user_id = a.user_id
+        where a.session_question_id = $1 and a.user_id = $2 order by a.attempt_no`, [attempt.sessionQuestionId, userId]),
+    ]);
+    if (!question || !session) return undefined;
+    const questionType = classifyQuestionType({ mode: session.mode, objective: question.objective, origin: question.origin });
+    const snapshots = rows.map((row) => {
+      const analysis = row.analysis ?? null;
+      const transcript = row.revised_transcript || row.raw_transcript || '';
+      return {
+        round: row.attempt_no,
+        attemptId: row.id,
+        transcript,
+        wordCount: countWords(transcript),
+        targetSeconds: targetSecondsForRound(questionType, row.attempt_no),
+        contentCovered: analysis?.content_coverage?.covered ?? null,
+        contentTotal: analysis?.content_coverage?.total ?? null,
+        errors: analysis?.errors ?? [],
+        fluency: row.fluency ?? null,
+      };
+    });
+    return {
+      attempt,
+      question: question.question_snapshot,
+      objective: question.objective,
+      questionType,
+      maxRounds: completionPolicy(questionType).maxRounds,
+      ...compareRounds(snapshots),
+    };
+  }
+
+  async dailyReport(userId: string, date: string): Promise<Record<string, unknown>> {
+    const start = new Date(`${date}T00:00:00.000Z`);
+    start.setUTCDate(start.getUTCDate() - 6);
+    const startDate = start.toISOString().slice(0, 10);
+    const [attemptRows, sessionRow, questionRow, trend, errorRows, chunkRows, review] = await Promise.all([
+      this.db.query<DailyAttemptRow>(`select a.*, e.words, e.fluency, q.question_snapshot, q.objective, q.seq, s.mode
+        from attempts a join session_questions q on q.id = a.session_question_id join sessions s on s.id = a.session_id
+        left join attempt_evals e on e.attempt_id = a.id and e.user_id = a.user_id
+        where a.user_id = $1 and (a.created_at at time zone 'Asia/Shanghai')::date = $2::date and a.eval_status = 'done'
+        order by a.created_at`, [userId, date]),
+      this.db.one<{ sessions: number; seconds: number }>(`select count(*)::int as sessions, coalesce(sum(active_seconds), 0)::int as seconds
+        from sessions where user_id = $1 and (created_at at time zone 'Asia/Shanghai')::date = $2::date`, [userId, date]),
+      this.db.one<{ total: number; completed: number }>(`select count(*)::int as total, count(*) filter (where status = 'done')::int as completed
+        from session_questions where user_id = $1 and (created_at at time zone 'Asia/Shanghai')::date = $2::date`, [userId, date]),
+      this.db.query<{ date: string; attempts: number; score: number; audioMs: number }>(`select (a.created_at at time zone 'Asia/Shanghai')::date::text as date,
+        count(*)::int as attempts, coalesce(avg((a.scores->>'overall')::numeric), 0)::float as score,
+        coalesce(sum(a.audio_ms), 0)::int as "audioMs"
+        from attempts a where a.user_id = $1 and a.eval_status = 'done'
+          and (a.created_at at time zone 'Asia/Shanghai')::date between $2::date and $3::date group by 1 order by 1`, [userId, startDate, date]),
+      this.db.query<DailyErrorRow>(`select id, kind, label, mastery, occurrences, first_seen as "firstSeen", last_seen as "lastSeen"
+        from error_items where user_id = $1 and (last_seen at time zone 'Asia/Shanghai')::date <= $2::date order by occurrences desc, last_seen desc limit 12`, [userId, date]),
+      this.db.query<DailyChunkRow>(`select chunk, level, uses, last_seen as "lastSeen" from chunk_items
+        where user_id = $1 and (last_seen at time zone 'Asia/Shanghai')::date <= $2::date order by level desc, uses desc, last_seen desc limit 12`, [userId, date]),
+      this.dueReviews(userId),
+    ]);
+    const attempts = attemptRows.map((row) => {
+      const analysis = row.analysis ?? null;
+      const transcript = row.revised_transcript || row.raw_transcript || '';
+      return {
+        id: row.id,
+        question: row.question_snapshot.promptEn,
+        questionType: analysis?.question_type ?? classifyQuestionType({ mode: row.mode, objective: row.objective }),
+        score: row.scores?.overall ?? null,
+        wordCount: countWords(transcript),
+        contentCoverage: analysis?.content_coverage ?? null,
+        completed: analysis?.completion.achieved ?? null,
+        keyErrors: analysis?.errors.slice(0, 2) ?? [],
+        positives: analysis?.positives ?? [],
+        improvedAnswer: analysis?.improved_answer_en ?? row.coach?.improved_answer_en ?? null,
+        fluency: row.fluency ?? null,
+        createdAt: isoDate(row.created_at),
+      };
+    });
+    const average = (values: number[]): number | null => values.length
+      ? Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 10) / 10
+      : null;
+    const p0 = errorRows.filter((error) => error.mastery === 'shaky' && error.occurrences >= 3);
+    const p1 = errorRows.filter((error) => error.mastery === 'shaky' && error.occurrences < 3);
+    const mastered = errorRows.filter((error) => error.mastery === 'stable');
+    const plan = [
+      ...p0.slice(0, 2).map((error) => `优先复测：${error.label}`),
+      ...chunkRows.slice(0, 2).map((chunk) => `主动使用语块：${chunk.chunk}`),
+      ...(review.length ? [`完成 ${review.length} 个到期复习项`] : []),
+    ];
+    return {
+      date,
+      sessions: { count: sessionRow?.sessions ?? 0, minutes: Math.round(((sessionRow?.seconds ?? 0) / 60) * 10) / 10 },
+      questions: { total: questionRow?.total ?? 0, completed: questionRow?.completed ?? 0 },
+      attempts,
+      averages: {
+        score: average(attemptRows.map((row) => row.scores?.overall).filter((value): value is number => typeof value === 'number')),
+        accuracy: average(attemptRows.map((row) => row.scores?.accuracy).filter((value): value is number => typeof value === 'number')),
+        fluency: average(attemptRows.map((row) => row.scores?.fluency).filter((value): value is number => typeof value === 'number')),
+        wpm: average(attemptRows.map((row) => row.fluency?.wpm).filter((value): value is number => typeof value === 'number' && value > 0)),
+      },
+      trend,
+      errors: { p0, p1, mastered },
+      chunks: chunkRows,
+      review,
+      nextDayPlan: plan.length ? plan : ['保持一轮热身 + 一道技术面试题，优先主动使用已学语块。'],
+    };
+  }
+
   async stats(userId: string): Promise<Record<string, unknown>> {
     const summary = await this.db.one<{ minutes: number; sessions: number; attempts: number; averageScore: number }>(`select
       round((coalesce(sum(a.audio_ms), 0) / 60000.0)::numeric, 2)::float as minutes,
@@ -318,12 +429,29 @@ export class Store {
       const processing = await store.processingAttempt(input.attemptId, input.userId);
       if (!processing) throw new Error('Attempt disappeared during processing');
       if (processing.attempt.eval_status === 'done') return;
-      const fluency = computeFluency(input.words, processing.attempt.revised_transcript || input.rawTranscript, input.audioMs, processing.session.mode);
+      const transcript = processing.attempt.revised_transcript || input.rawTranscript;
+      const fluency = computeFluency(input.words, transcript, input.audioMs, processing.session.mode);
+      const questionType = classifyQuestionType({
+        mode: processing.session.mode, objective: processing.question.objective, origin: processing.question.origin,
+      });
+      const analysis = buildAttemptAnalysis({
+        questionType,
+        round: processing.session.cursor.round,
+        transcript,
+        scores: input.scores,
+        words: input.words,
+        fluency,
+        coach: {
+          ack: input.coach.ack, errors: input.coach.errors,
+          improved_answer_en: input.coach.improved_answer_en, analysis: input.coach.analysis ?? null,
+        },
+        errorHistory: await store.errorHistory(processing.attempt.user_id),
+      });
       await transaction.query(`update attempts set audio_ms = $1, eval_audio_ms = $2, raw_transcript = $3,
-        scores = $4::jsonb, provider = $5, billing_status = $6, coach = $7::jsonb, eval_status = 'done',
-        error_message = null, updated_at = now() where id = $8 and user_id = $9`, [
+        scores = $4::jsonb, provider = $5, billing_status = $6, coach = $7::jsonb, analysis = $8::jsonb, eval_status = 'done',
+        error_message = null, updated_at = now() where id = $9 and user_id = $10`, [
         input.audioMs, input.evalAudioMs, input.rawTranscript, input.scores ?? null,
-        input.provider, input.billingStatus, input.coach, input.attemptId, processing.attempt.user_id,
+        input.provider, input.billingStatus, input.coach, analysis, input.attemptId, processing.attempt.user_id,
       ]);
       await transaction.query(`insert into attempt_evals(attempt_id, user_id, words, fluency, raw_result, azure_request_id)
         values ($1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6) on conflict(attempt_id) do update set
@@ -332,11 +460,14 @@ export class Store {
         input.rawResult ?? null, input.azureRequestId ?? null,
       ]);
       await store.recordErrors(processing.attempt.user_id, input.attemptId, input.coach.errors);
+      await store.recordChunks(processing.attempt.user_id, input.attemptId, analysis.chunks);
       if (processing.attempt.answer_type === 'transfer_retest' && input.coach.errors.length === 0) {
         await transaction.query(`update error_items set mastery = 'stable', stable_since = now()
           where user_id = $1 and fingerprint = $2`, [processing.attempt.user_id, processing.question.objective.target]);
       }
-      const pendingAction = evaluationPrimaryAction({ kind: processing.session.kind, round: processing.session.cursor.round, evalStatus: 'done', coach: input.coach });
+      const pendingAction = evaluationPrimaryAction({
+        kind: processing.session.kind, round: processing.session.cursor.round, evalStatus: 'done', coach: input.coach, analysis,
+      });
       const cursor: SessionCursor = { ...processing.session.cursor, pendingAction };
       await transaction.query('update sessions set cursor = $1::jsonb where id = $2 and user_id = $3', [cursor, processing.session.id, processing.attempt.user_id]);
       if (input.provider === 'azure' && input.billingStatus === 'billable') {
@@ -346,6 +477,16 @@ export class Store {
           input.attemptId, period, processing.session.mode === 'shadowing' ? 'shadowing' : 'assess', input.evalAudioMs]);
       }
     });
+  }
+
+  async errorHistory(userId: string): Promise<Record<string, { occurrences: number; firstSeen: string | null }>> {
+    const rows = await this.db.query<{ fingerprint: string; occurrences: number; first_seen: Date | string | null }>(
+      'select fingerprint, occurrences, first_seen from error_items where user_id = $1', [userId],
+    );
+    return Object.fromEntries(rows.map((row) => [row.fingerprint, {
+      occurrences: row.occurrences,
+      firstSeen: row.first_seen ? isoDate(row.first_seen) : null,
+    }]));
   }
 
   async finishAttemptWithoutAssessment(attemptId: string, userId: string, status: 'failed' | 'quota_blocked', message: string, billingStatus: 'not_billed' | 'unknown' = 'not_billed'): Promise<void> {
@@ -460,8 +601,7 @@ export class Store {
 
   private async recordErrors(userId: string, attemptId: string, errors: CoachError[]): Promise<void> {
     for (const error of errors) {
-      const normalized = error.correction.toLowerCase().replace(/[^a-z0-9+#]/g, ' ').replace(/\s+/g, ' ').trim();
-      const fingerprint = `${error.type}:${normalized}`;
+      const fingerprint = errorFingerprint(error.type, error.correction);
       const now = new Date();
       const existing = await this.db.one<{ id: string; first_seen: Date | string }>('select id, first_seen from error_items where user_id = $1 and fingerprint = $2 for update', [userId, fingerprint]);
       const errorId = existing?.id ?? randomUUID();
@@ -483,6 +623,27 @@ export class Store {
             values ($1,$2,$3,$4,$5,$6) on conflict do nothing`, [randomUUID(), userId, review.itemType, review.itemId, review.stage, review.dueDate]);
         }
       }
+    }
+  }
+
+  private async recordChunks(userId: string, attemptId: string, chunks: ReadonlyArray<{ chunk: string; level: number; used: boolean }>): Promise<void> {
+    for (const chunk of chunks) {
+      const normalized = chunk.chunk.toLowerCase().replace(/[^a-z0-9' ]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!normalized) continue;
+      const existing = await this.db.one<{ id: string }>('select id from chunk_items where user_id = $1 and normalized = $2', [userId, normalized]);
+      const chunkId = existing?.id ?? randomUUID();
+      const now = new Date();
+      if (!existing) {
+        await this.db.query(`insert into chunk_items(id, user_id, chunk, normalized, level, uses, first_seen, last_seen)
+          values ($1,$2,$3,$4,$5,0,$6,$6)`, [chunkId, userId, chunk.chunk, normalized, chunk.level, now]);
+      }
+      const occurrence = await this.db.query(`insert into chunk_occurrences(id, user_id, chunk_item_id, attempt_id, used, level)
+        values ($1,$2,$3,$4,$5,$6) on conflict do nothing returning id`, [
+        randomUUID(), userId, chunkId, attemptId, chunk.used, chunk.level,
+      ]);
+      if (occurrence.length === 0) continue;
+      await this.db.query(`update chunk_items set last_seen = $1, level = greatest(level, $2), uses = uses + $3
+        where id = $4 and user_id = $5`, [now, chunk.level, chunk.used ? 1 : 0, chunkId, userId]);
     }
   }
 
@@ -514,6 +675,30 @@ export interface ReviewView {
   kind: string | null;
   label: string | null;
   mastery: 'shaky' | 'stable' | null;
+}
+
+interface DailyAttemptRow extends AttemptRow {
+  question_snapshot: QuestionSnapshot;
+  objective: Objective;
+  seq: number;
+  mode: SessionMode;
+}
+
+interface DailyErrorRow {
+  id: string;
+  kind: string;
+  label: string;
+  mastery: 'shaky' | 'stable';
+  occurrences: number;
+  firstSeen: Date | string;
+  lastSeen: Date | string;
+}
+
+interface DailyChunkRow {
+  chunk: string;
+  level: number;
+  uses: number;
+  lastSeen: Date | string;
 }
 
 function toStateAttempts(rows: AttemptRow[]): Array<{ id: string; answerType: AnswerType; hintRequested: boolean; evalStatus: AttemptRow['eval_status'] }> {

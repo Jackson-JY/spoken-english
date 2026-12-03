@@ -423,3 +423,49 @@ td code { white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
+
+/* L1 / L2 / L3 feedback views */
+.dimension-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.dimension-item { padding: 12px 14px; border: 1px solid var(--neutral-200); border-radius: var(--radius-md); background: var(--neutral-50); }
+.dimension-item > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.dimension-item p { margin: 0 0 4px; font-size: 14px; color: var(--neutral-600); }
+.dimension-item.level-needs_work { border-color: #e8d3ac; background: #fdf8ee; }
+.dimension-item.level-strong { border-color: var(--primary-200); background: var(--primary-50); }
+.plain-list { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.plain-list li small { display: block; color: var(--neutral-500); }
+.rule-note { margin-top: 14px; padding: 12px 14px; border-left: 3px solid var(--primary-300); background: var(--primary-50); border-radius: var(--radius-sm); }
+.rule-note p { margin: 4px 0 0; }
+.chunk-list { display: grid; gap: 8px; }
+.chunk-item { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--neutral-200); border-radius: var(--radius-md); }
+.chunk-item small { color: var(--neutral-500); }
+.technical-list { display: grid; gap: 10px; }
+.technical-list p { margin: 2px 0 0; color: var(--neutral-600); font-size: 14px; }
+.next-step-card { background: linear-gradient(135deg, var(--primary-50), var(--neutral-0)); }
+.report-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.report-stat { padding: 12px 14px; border: 1px solid var(--neutral-200); border-radius: var(--radius-md); background: var(--neutral-0); display: grid; gap: 4px; }
+.report-stat span { font-size: 13px; color: var(--neutral-500); }
+.report-stat strong { font-size: 24px; letter-spacing: -.02em; }
+.report-stat small { font-size: 13px; color: var(--neutral-500); }
+.table-scroll { overflow-x: auto; }
+.data-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.data-table th, .data-table td { padding: 9px 10px; border-bottom: 1px solid var(--neutral-200); text-align: left; white-space: nowrap; }
+.data-table th { color: var(--neutral-500); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+.correction-history { margin-top: 16px; display: grid; gap: 8px; }
+.correction-history-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--neutral-200); border-radius: var(--radius-md); }
+.correction-history-row p { margin: 0; }
+.correction-history-row small { display: block; margin-top: 4px; color: var(--neutral-500); }
+.metric-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 10px; }
+.metric-chips span { padding: 6px 10px; border-radius: 999px; background: var(--neutral-100); font-size: 13px; }
+.severity-p0 { color: var(--error); font-weight: 700; }
+.severity-p1 { color: var(--warning); font-weight: 700; }
+.correction-number.severity-p0, .correction-number.severity-p1 { font-size: 12px; }
+.error-priority-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.error-priority-grid > div { padding: 12px 14px; border: 1px solid var(--neutral-200); border-radius: var(--radius-md); }
+.error-priority-grid h3 { font-size: 15px; }
+.daily-attempt-list { display: grid; gap: 14px; }
+.daily-attempt { padding: 14px; border: 1px solid var(--neutral-200); border-radius: var(--radius-md); display: grid; gap: 8px; }
+.daily-attempt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.daily-attempt-head > div { display: grid; gap: 6px; }
+.daily-attempt-head > span { font-weight: 700; white-space: nowrap; }
+.date-input { max-width: 180px; }
+

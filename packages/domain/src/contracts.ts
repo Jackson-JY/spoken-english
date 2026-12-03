@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { coachAnalysisSchema, type AttemptAnalysis, type L1Feedback } from './analysis.js';
 
 export const sessionModeSchema = z.enum(['daily_mix', 'conversation', 'interview', 'shadowing']);
 export const sessionKindSchema = z.enum(['training', 'diagnostic', 'review']);
@@ -47,7 +48,7 @@ export interface CurrentQuestionView {
   referenceAnswer?: string;
   objective: Objective;
   round: number;
-  maxRounds: 3;
+  maxRounds: 1 | 2 | 3;
   primaryAction: PrimaryAction;
   hint?: string;
 }
@@ -123,6 +124,7 @@ export const coachTurnSchema = z.object({
   next_question_reference_points: z.array(z.string()).max(4).optional(),
   next_action: z.enum(['reanswer_same_question', 'answer_followup', 'next_question', 'finish_day']),
   mastery: z.enum(['shaky', 'stable']).optional(),
+  analysis: coachAnalysisSchema.optional(),
 });
 export type CoachTurn = z.infer<typeof coachTurnSchema>;
 
@@ -153,6 +155,8 @@ export interface AttemptView {
   coach: CoachOutput | null;
   words: WordTiming[];
   fluency: FluencyMetrics | null;
+  analysis: AttemptAnalysis | null;
+  feedback: L1Feedback | null;
   errorMessage: string | null;
   createdAt: string;
   updatedAt: string;

@@ -51,6 +51,16 @@ describe('authenticated voice loop API', () => {
     await processor.drain();
     const completed = await app.inject({ method: 'GET', url: `/api/attempts/${first.json().attempt.id}`, headers: { cookie } });
     expect(completed.json().attempt).toMatchObject({ status: 'done', provider: 'mock', billingStatus: 'not_billed' });
+    expect(completed.json().attempt.feedback).toBeTruthy();
+    expect(completed.json().attempt.analysis.dimensions.length).toBeGreaterThan(0);
+    const report = await app.inject({ method: 'GET', url: `/api/attempts/${first.json().attempt.id}/report`, headers: { cookie } });
+    expect(report.statusCode).toBe(200);
+    expect(report.json()).toMatchObject({ questionType: expect.any(String), rounds: expect.any(Array) });
+    expect(report.json().rounds).toHaveLength(1);
+    const daily = await app.inject({ method: 'GET', url: '/api/reports/daily', headers: { cookie } });
+    expect(daily.statusCode).toBe(200);
+    expect(daily.json()).toHaveProperty('errors');
+    expect(daily.json().attempts.length).toBeGreaterThan(0);
     const revised = await app.inject({ method: 'PATCH', url: `/api/attempts/${first.json().attempt.id}/transcript`, headers: { cookie }, payload: { revisedTranscript: 'The refund is shown on the receipt.', suspectedMisjudgement: true } });
     expect(revised.json().attempt).toMatchObject({ transcriptState: 'revised', suspectedMisjudgement: true });
     const next = await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/action`, headers: { cookie }, payload: { action: 'next' } });

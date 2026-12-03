@@ -4,6 +4,7 @@ import {
   type AssessmentResult, type Assessor, type CoachProvider, type StorageDriver,
 } from '@spoken/adapters';
 import { Store, type ProcessingAttempt, type SpokenDatabase } from '@spoken/db';
+import { classifyQuestionType, computeFluency } from '@spoken/domain';
 import type { PreparedAudio } from './media.js';
 import { prepareAudio } from './media.js';
 
@@ -135,12 +136,22 @@ export class JobProcessor {
       }
       const result = await this.assess(processing, prepared, audioMs);
       const transcript = processing.attempt.revised_transcript || result.rawTranscript;
+      const questionType = classifyQuestionType({
+        mode: processing.session.mode, objective: processing.question.objective, origin: processing.question.origin,
+      });
+      const fluency = computeFluency(result.words, transcript, audioMs, processing.session.mode);
+      const lowScoreWords = result.words
+        .filter((word) => typeof word.accuracy === 'number' && word.accuracy < 60)
+        .sort((left, right) => (left.accuracy ?? 100) - (right.accuracy ?? 100))
+        .slice(0, 8)
+        .map((word) => word.w);
       const coached = await this.dependencies.coach.coach({
         mode: processing.session.mode, promptEn: processing.question.question_snapshot.promptEn,
         referenceAnswer: processing.question.question_snapshot.referenceAnswer,
         objective: processing.question.objective, transcript,
         transcriptSource: processing.attempt.revised_transcript ? 'revised' : 'raw',
         hasAudioAssessment: Boolean(prepared),
+        questionType, scores: result.scores, fluency, lowScoreWords,
       });
       await store.recordAssessment({
         attemptId, userId, audioMs, evalAudioMs: audioMs, rawTranscript: result.rawTranscript,

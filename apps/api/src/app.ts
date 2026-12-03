@@ -216,6 +216,19 @@ export async function buildApp(options: ApiOptions = {}): Promise<FastifyInstanc
     return { attempt };
   });
 
+  app.get('/api/attempts/:id/report', { preHandler: authenticate }, async (request) => {
+    const { id } = idParamsSchema.parse(request.params);
+    const report = await store.attemptReport(user(request).id, id);
+    if (!report) throw new HttpError(404, 'NOT_FOUND', 'Attempt report not found');
+    return report;
+  });
+
+  app.get('/api/reports/daily', { preHandler: authenticate }, async (request) => {
+    const { date } = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(request.query);
+    const day = date ?? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
+    return store.dailyReport(user(request).id, day);
+  });
+
   app.post('/api/sessions/:id/action', { preHandler: authenticate }, async (request) => {
     const { id } = idParamsSchema.parse(request.params);
     const input = sessionActionRequestSchema.parse(request.body);

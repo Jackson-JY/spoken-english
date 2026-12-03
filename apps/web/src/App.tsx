@@ -5,6 +5,8 @@ import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { SessionPage } from './pages/SessionPage';
 import { AttemptPage } from './pages/AttemptPage';
+import { AttemptReportPage } from './pages/AttemptReportPage';
+import { DailyReportPage } from './pages/DailyReportPage';
 import { ReviewPage } from './pages/ReviewPage';
 import { ErrorsPage } from './pages/ErrorsPage';
 import { HandbookPage } from './pages/HandbookPage';
@@ -27,6 +29,8 @@ export function App() {
           <Route index element={<DashboardPage />} />
           <Route path="/sessions/:sessionId" element={<SessionPage />} />
           <Route path="/attempts/:attemptId" element={<AttemptPage />} />
+          <Route path="/attempts/:attemptId/report" element={<AttemptReportPage />} />
+          <Route path="/reports/daily" element={<DailyReportPage />} />
           <Route path="/review" element={<ReviewPage />} />
           <Route path="/errors" element={<ErrorsPage />} />
           <Route path="/handbook" element={<HandbookPage />} />

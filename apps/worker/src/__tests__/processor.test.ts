@@ -36,6 +36,9 @@ describe('embeddable job processor', () => {
     const attempt = await store.attemptView(user.id, created.attempt.id);
     expect(attempt).toMatchObject({ status: 'done', provider: 'mock', billingStatus: 'not_billed', rawTranscript: 'I went home yesterday.' });
     expect(attempt?.coach?.provider).toBe('template');
+    expect(attempt?.analysis?.question_type).toBeTypeOf('string');
+    expect(attempt?.analysis?.dimensions.length).toBeGreaterThan(0);
+    expect(attempt?.feedback?.overall_en).toBeTruthy();
     expect(await store.usageMs(new Date().toISOString().slice(0, 7), user.id)).toBe(0);
     expect(await processor.drain()).toBe(0);
     const jobs = await store.listJobs();
@@ -51,6 +54,11 @@ describe('embeddable job processor', () => {
       textAnswer: 'I go home yesterday.', audioKey: null, audioMime: null,
     });
     await processor.drain();
+    const attempt = await store.attemptView(user.id, created.attempt.id);
+    expect(attempt?.analysis?.errors[0]).toMatchObject({ correction: 'I went', recurring: false });
+    expect(attempt?.feedback?.key_errors[0]?.correction).toBe('I went');
+    const chunks = await database.query<{ chunk: string; level: number }>('select chunk, level from chunk_items where user_id = $1', [user.id]);
+    expect(chunks.some((chunk) => chunk.chunk === 'I went')).toBe(true);
     const errors = await store.errors(user.id);
     expect(errors.some((error) => error.label === 'I went')).toBe(true);
     const schedules = await database.query<{ id: string; stage: number }>('select id, stage from review_schedule where user_id = $1 order by stage', [user.id]);

@@ -1,3 +1,4 @@
+export * from './analysis.js';
 export * from './contracts.js';
 export * from './baseline.js';
 export * from './planner.js';

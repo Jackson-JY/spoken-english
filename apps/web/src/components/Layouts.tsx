@@ -6,6 +6,7 @@ import { displayName } from '../lib/format';
 
 const userNav: Array<{ to: string; label: string; icon: IconName; end?: boolean }> = [
   { to: '/', label: '今日', icon: 'home', end: true },
+  { to: '/reports/daily', label: '报告', icon: 'text' },
   { to: '/review', label: '复习', icon: 'review' },
   { to: '/handbook', label: '手册', icon: 'book' },
   { to: '/stats', label: '统计', icon: 'stats' },

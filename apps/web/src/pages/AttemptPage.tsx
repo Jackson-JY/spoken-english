@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAttempt } from '../lib/useAttempt';
 import { api } from '../lib/api';
 import { queryClient } from '../lib/queryClient';
-import type { Attempt, Correction, SessionView } from '../lib/types';
+import type { Attempt, Correction, L1Feedback, SessionView } from '../lib/types';
 import { formatDuration } from '../lib/audio';
 import { Badge, EmptyState, ErrorState, InlineNotice, LoadingState, PageHeader } from '../components/Ui';
 import { Icon } from '../components/Icon';
@@ -88,13 +88,49 @@ function FeedbackView({ attempt, session, sessionId, actionPending, actionError,
   const primaryAction = canRetry ? 'retry' : action === 'next' ? 'next' : null;
   return <>
     <ScoreCard attempt={attempt} />
-    {attempt.coach && <section className="card feedback-card"><div className="section-heading"><h2>教练总结</h2>{attempt.coach.provider === 'template' && <Badge tone="info">模板反馈</Badge>}</div><p>{attempt.coach.ack}</p>{attempt.coach.role_reply_en && <p className="english-text">{attempt.coach.role_reply_en}</p>}</section>}
+    {attempt.feedback
+      ? <L1FeedbackCard feedback={attempt.feedback} attemptId={attempt.id} sessionId={sessionId} />
+      : attempt.coach && <section className="card feedback-card"><div className="section-heading"><h2>教练总结</h2>{attempt.coach.provider === 'template' && <Badge tone="info">模板反馈</Badge>}</div><p>{attempt.coach.ack}</p>{attempt.coach.role_reply_en && <p className="english-text">{attempt.coach.role_reply_en}</p>}</section>}
     <PlaybackAndTranscript attempt={attempt} />
-    {attempt.coach && <section className="card corrections-card"><div className="section-heading"><h2>优先改正这些表达</h2><Badge>{attempt.coach.errors.length} 条</Badge></div>{attempt.coach.errors.length ? <div className="correction-list">{attempt.coach.errors.map((correction, index) => <CorrectionRow key={`${correction.quote}-${index}`} correction={correction} index={index} />)}</div> : <EmptyState title="本轮没有纠错项" description="保留当前表达，继续在新题目中练习。" />}{attempt.coach.improved_answer_en && <div className="improved-answer"><Badge tone="success">保留你的原意</Badge><p>{attempt.coach.improved_answer_en}</p></div>}{attempt.coach.star_feedback && <p className="muted">STAR 待补：{attempt.coach.star_feedback.missing.join('、') || '无'}{attempt.coach.star_feedback.pending_result ? ' · 结果仍待确认，不虚构数据' : ''}</p>}</section>}
+    {!attempt.feedback && attempt.coach && <section className="card corrections-card"><div className="section-heading"><h2>优先改正这些表达</h2><Badge>{attempt.coach.errors.length} 条</Badge></div>{attempt.coach.errors.length ? <div className="correction-list">{attempt.coach.errors.map((correction, index) => <CorrectionRow key={`${correction.quote}-${index}`} correction={correction} index={index} />)}</div> : <EmptyState title="本轮没有纠错项" description="保留当前表达，继续在新题目中练习。" />}{attempt.coach.improved_answer_en && <div className="improved-answer"><Badge tone="success">保留你的原意</Badge><p>{attempt.coach.improved_answer_en}</p></div>}</section>}
     {actionError && <InlineNotice tone="error">{actionError instanceof Error ? actionError.message : '无法进入下一轮，请重试。'}</InlineNotice>}
     <section className="round-action-card"><p>{question ? `第 ${question.round} / ${question.maxRounds} 轮 · 每轮一个主动作` : '本轮结果已保存'}</p>{primaryAction ? <button className="button button-primary button-block" type="button" onClick={() => onAction(primaryAction)} disabled={actionPending}>{actionPending ? '正在更新会话…' : primaryAction === 'retry' ? '重说本题' : '下一题'}<Icon name="arrow" /></button> : sessionId ? <Link className="button button-primary button-block" to={`/sessions/${sessionId}`}>返回训练<Icon name="arrow" /></Link> : <Link className="button button-primary button-block" to="/">返回今日<Icon name="arrow" /></Link>}</section>
   </>;
 }
+
+const levelLabels: Record<string, string> = {
+  strong: '稳定', on_track: '基本达成', needs_work: '需加强', not_assessed: '未评估',
+};
+
+function L1FeedbackCard({ feedback, attemptId, sessionId }: { feedback: L1Feedback; attemptId: string; sessionId: string }) {
+  const reportLink = `/attempts/${attemptId}/report${sessionId ? `?sessionId=${sessionId}` : ''}`;
+  return <>
+    <section className="card feedback-card">
+      <div className="section-heading"><div><span className="eyebrow">01 · 整体评价</span><h2>本轮反馈</h2></div><Badge tone={feedback.next.action === 'retry' ? 'warning' : 'success'}>{feedback.next.action === 'retry' ? '继续本题' : '可以推进'}</Badge></div>
+      <p className="english-text">{feedback.overall_en}</p>
+      <p>{feedback.overall_zh}</p>
+    </section>
+    {feedback.dimensions.length > 0 && <section className="card">
+      <div className="section-heading"><span className="eyebrow">02 · 维度表现</span></div>
+      <div className="dimension-grid">{feedback.dimensions.map((item) => <div key={item.dimension} className={`dimension-item level-${item.level}`}><div><strong>{dimensionLabels[item.dimension] ?? item.dimension}</strong><Badge tone={item.level === 'needs_work' ? 'warning' : item.level === 'strong' ? 'success' : 'info'}>{levelLabels[item.level]}</Badge></div><p>{item.note_zh}</p>{typeof item.score === 'number' && <small>{Math.round(item.score)} 分</small>}</div>)}</div>
+    </section>}
+    {feedback.positives.length > 0 && <section className="card"><div className="section-heading"><span className="eyebrow">03 · 优秀表达</span></div><ul className="plain-list">{feedback.positives.map((item) => <li key={item}>{item}</li>)}</ul></section>}
+    {feedback.key_errors.length > 0 && <section className="card corrections-card"><div className="section-heading"><div><span className="eyebrow">04 · 重点纠正</span><h2>优先改正 1–2 个问题</h2></div><Badge>{feedback.key_errors.length} 条</Badge></div><div className="correction-list">{feedback.key_errors.map((correction, index) => <CorrectionRow key={`${correction.quote}-${index}`} correction={correction} index={index} />)}</div>{feedback.rule_explanation_zh && <div className="rule-note"><strong>05 · 规则说明</strong><p>{feedback.rule_explanation_zh}</p></div>}</section>}
+    {feedback.improved_answer_en && <section className="card"><div className="section-heading"><div><span className="eyebrow">06 · 自然参考</span><h2>保留你的原意</h2></div><Badge tone="success">参考答案</Badge></div><p className="english-text">{feedback.improved_answer_en}</p></section>}
+    {feedback.chunks.length > 0 && <section className="card"><div className="section-heading"><span className="eyebrow">07 · 核心语块</span></div><div className="chunk-list">{feedback.chunks.map((chunk) => <div key={chunk.chunk} className="chunk-item"><span>{chunk.chunk}</span><Badge tone={chunk.used ? 'success' : 'neutral'}>{chunk.used ? `Level ${chunk.level}` : '待练习'}</Badge>{chunk.note_zh && <small>{chunk.note_zh}</small>}</div>)}</div></section>}
+    {feedback.fluency_tip_zh && <section className="card"><div className="section-heading"><span className="eyebrow">08 · 流利度建议</span></div><p>{feedback.fluency_tip_zh}</p></section>}
+    {feedback.technical_notes.length > 0 && <section className="card"><div className="section-heading"><span className="eyebrow">09 · 专业内容补充</span></div><div className="technical-list">{feedback.technical_notes.map((note) => <div key={note.label_zh}><strong>{note.label_zh}</strong><p>{note.note_zh}</p></div>)}</div></section>}
+    <section className="card next-step-card">
+      <div className="section-heading"><div><span className="eyebrow">10 · 后续训练</span><h2>{feedback.next.label_zh}</h2></div><Link className="text-link" to={reportLink}>查看单题报告<Icon name="arrow" size={16} /></Link></div>
+      <p className="muted">第 {feedback.next.round} / {feedback.next.max_rounds} 轮 · 后台已保存结构化分析，报告页可查看多轮对比。</p>
+    </section>
+  </>;
+}
+
+const dimensionLabels: Record<string, string> = {
+  content: '内容完整性', grammar: '语法准确性', vocabulary: '词汇与搭配', fluency: '流利度',
+  pronunciation: '发音', chunks: '语块掌握', communication: '沟通能力', technical: '技术准确性',
+};
 
 function ScoreCard({ attempt }: { attempt: Attempt }) {
   const scores = attempt.scores;

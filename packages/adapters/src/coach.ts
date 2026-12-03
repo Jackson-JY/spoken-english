@@ -1,4 +1,7 @@
-import { coachTurnSchema, type CoachError, type CoachOutput, type CoachTurn, type Objective, type SessionMode } from '@spoken/domain';
+import {
+  coachAnalysisSchema, coachTurnSchema,
+  type CoachAnalysis, type CoachError, type CoachOutput, type CoachTurn, type Objective, type SessionMode,
+} from '@spoken/domain';
 
 export interface CoachRequest {
   mode: SessionMode;
@@ -9,6 +12,10 @@ export interface CoachRequest {
   transcriptSource: 'revised' | 'raw';
   hasAudioAssessment: boolean;
   recentSummaries?: string[];
+  questionType?: string;
+  scores?: { overall: number | null; accuracy: number | null; fluency: number | null; completeness: number | null } | null;
+  fluency?: { wpm: number; pauseCount: number; fillerCount: number } | null;
+  lowScoreWords?: string[];
 }
 
 export interface CoachProvider {
@@ -35,12 +42,34 @@ export class TemplateCoach implements CoachProvider {
       errors.push({ type: 'structure', quote: improved.slice(0, 120) || 'Answer', correction: 'Add a confirmed result, or explicitly say that the result is still pending.', why_zh: '面试回答需区分已确认结果与待确认结果，不要虚构数据。', evidence: 'text' });
       if (errors.length > 2) errors.length = 2;
     }
+    const errorDimension = errors[0]?.type === 'tense' || errors[0]?.type === 'structure'
+      ? 'grammar' as const
+      : errors[0]?.type === 'pronunciation' ? 'pronunciation' as const : 'vocabulary' as const;
+    const analysis: CoachAnalysis = {
+      ...(errors.length
+        ? { dimensions: [{ dimension: errorDimension, level: 'needs_work' as const, note_zh: errors[0]!.why_zh }] }
+        : { dimensions: [{ dimension: 'grammar' as const, level: 'strong' as const, note_zh: '未发现明显语法错误。' }] }),
+      positives: errors.length ? [] : ['表达完整，回应了题目核心。'],
+      chunks: errors.flatMap((error) => error.chunk ? [{ chunk: error.chunk, level: 2, used: false, note_zh: '建议练习的固定表达' }] : []),
+      ...(request.mode === 'conversation'
+        ? { communication_goals: [{ goal: 'Respond to the request', goal_zh: '回应对方请求', achieved: true }] }
+        : {}),
+      ...(request.mode === 'interview'
+        ? {
+          technical_notes: [{ label_zh: '技术深度', note_zh: '补充具体指标、失败场景与验证方式，避免只描述流程。' }],
+          followup_questions: ['Can you explain how you validated the fix?'],
+        }
+        : {}),
+      fluency_tip_zh: '先用短句把核心观点说完，再补充细节。',
+      ...(errors[0]?.why_zh ? { rule_explanation_zh: errors[0].why_zh } : {}),
+    };
     const turn: CoachTurn = {
       ack: errors.length ? 'Your main idea is clear. Improve one precise point in the next answer.' : 'Your answer is clear and responds to the question.',
       errors: errors.slice(0, 2), improved_answer_en: improved.slice(0, 1000) || 'No transcript was provided.',
       ...(request.mode === 'conversation' ? { role_reply_en: 'Thank you for explaining that.' } : {}),
       ...(request.mode === 'interview' ? { star_feedback: { missing: /\b(result|outcome|recovered|improved|reduced|increased)\b/i.test(improved) ? [] : ['result'], pending_result: !/\b(result|outcome|recovered|improved|reduced|increased)\b/i.test(improved) } } : {}),
       next_action: errors.length ? 'reanswer_same_question' : 'next_question', mastery: errors.length ? 'shaky' : 'stable',
+      analysis,
     };
     return { ...turn, provider: this.name, fallback: this.fallback };
   }
@@ -52,6 +81,109 @@ const EVIDENCE = ['text', 'audio', 'unverified'];
 
 function asText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+const DIMENSION_ALIASES: Record<string, string> = {
+  content: 'content', content_completeness: 'content', completeness: 'content',
+  grammar: 'grammar', grammar_accuracy: 'grammar',
+  vocabulary: 'vocabulary', vocabulary_naturalness: 'vocabulary', lexical: 'vocabulary', word_choice: 'vocabulary',
+  fluency: 'fluency', pronunciation: 'pronunciation', chunk: 'chunks', chunks: 'chunks', chunk_mastery: 'chunks',
+  communication: 'communication', communication_skills: 'communication',
+  technical: 'technical', technical_accuracy: 'technical', technical_depth: 'technical',
+};
+const LEVEL_ALIASES: Record<string, 'strong' | 'on_track' | 'needs_work'> = {
+  strong: 'strong', good: 'strong', excellent: 'strong', stable: 'strong',
+  on_track: 'on_track', ok: 'on_track', fair: 'on_track', basic: 'on_track', acceptable: 'on_track',
+  needs_work: 'needs_work', weak: 'needs_work', poor: 'needs_work', shaky: 'needs_work',
+};
+
+function clampNumber(value: unknown, minimum: number, maximum: number): number | undefined {
+  const parsed = typeof value === 'string' ? Number(value) : value;
+  if (typeof parsed !== 'number' || !Number.isFinite(parsed)) return undefined;
+  return Math.min(maximum, Math.max(minimum, Math.round(parsed)));
+}
+
+/** 把模型常见的字段漂移归一化为 CoachAnalysis；无法识别时返回 undefined。 */
+function normalizeAnalysis(raw: unknown): CoachAnalysis | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const source = raw as Record<string, unknown>;
+  const dimensionSource: Array<Record<string, unknown>> = Array.isArray(source.dimensions)
+    ? source.dimensions.map((item) => (item && typeof item === 'object' ? item as Record<string, unknown> : {}))
+    : source.dimensions && typeof source.dimensions === 'object'
+      ? Object.entries(source.dimensions as Record<string, unknown>).map(([dimension, value]) => ({
+        dimension, ...(value && typeof value === 'object' ? value as Record<string, unknown> : { note_zh: value }),
+      }))
+      : [];
+  const dimensions = dimensionSource.map((item) => {
+    const dimension = DIMENSION_ALIASES[asText(item.dimension).toLowerCase()];
+    const level = LEVEL_ALIASES[asText(item.level).toLowerCase()];
+    if (!dimension || !level) return undefined;
+    return { dimension, level, note_zh: asText(item.note_zh) || asText(item.note) };
+  }).filter((item): item is { dimension: string; level: 'strong' | 'on_track' | 'needs_work'; note_zh: string } => Boolean(item));
+
+  const contentPoints = (Array.isArray(source.content_points) ? source.content_points : Array.isArray(source.contentPoints) ? source.contentPoints : [])
+    .map((item) => (item && typeof item === 'object' ? item as Record<string, unknown> : {}))
+    .map((item) => ({
+      label_en: asText(item.label_en) || asText(item.point_en) || asText(item.label),
+      ...(asText(item.label_zh) ? { label_zh: asText(item.label_zh) } : {}),
+      covered: Boolean(item.covered),
+      ...(asText(item.note_zh) ? { note_zh: asText(item.note_zh) } : {}),
+    }))
+    .filter((item) => item.label_en);
+
+  const chunks = (Array.isArray(source.chunks) ? source.chunks : [])
+    .map((item) => (item && typeof item === 'object' ? item as Record<string, unknown> : {}))
+    .map((item) => {
+      const level = clampNumber(item.level ?? item.mastery_level, 1, 6) ?? 1;
+      return {
+        chunk: asText(item.chunk) || asText(item.text) || asText(item.expression),
+        level,
+        used: Boolean(item.used ?? item.actively_used),
+        ...(asText(item.note_zh) ? { note_zh: asText(item.note_zh) } : {}),
+      };
+    })
+    .filter((item) => item.chunk);
+
+  const communicationGoals = (Array.isArray(source.communication_goals) ? source.communication_goals : [])
+    .map((item) => (item && typeof item === 'object' ? item as Record<string, unknown> : {}))
+    .map((item) => ({
+      goal: asText(item.goal) || asText(item.name),
+      ...(asText(item.goal_zh) ? { goal_zh: asText(item.goal_zh) } : {}),
+      achieved: Boolean(item.achieved),
+      ...(asText(item.note_zh) ? { note_zh: asText(item.note_zh) } : {}),
+    }))
+    .filter((item) => item.goal);
+
+  const technicalNotes = (Array.isArray(source.technical_notes) ? source.technical_notes : [])
+    .map((item) => typeof item === 'string'
+      ? { label_zh: '技术补充', note_zh: item }
+      : item && typeof item === 'object'
+        ? { label_zh: asText((item as Record<string, unknown>).label_zh) || '技术补充', note_zh: asText((item as Record<string, unknown>).note_zh) || asText((item as Record<string, unknown>).note) }
+        : { label_zh: '', note_zh: '' })
+    .filter((item) => item.label_zh && item.note_zh);
+
+  const followupQuestions = (Array.isArray(source.followup_questions) ? source.followup_questions : [])
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .slice(0, 4);
+  const positives = (Array.isArray(source.positives) ? source.positives : [])
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .slice(0, 3);
+  const ruleExplanation = asText(source.rule_explanation_zh) || asText(source.rule_explanation);
+  const fluencyTip = asText(source.fluency_tip_zh) || asText(source.fluency_tip);
+
+  const result = {
+    ...(dimensions.length ? { dimensions } : {}),
+    ...(contentPoints.length ? { content_points: contentPoints } : {}),
+    ...(chunks.length ? { chunks } : {}),
+    ...(communicationGoals.length ? { communication_goals: communicationGoals } : {}),
+    ...(technicalNotes.length ? { technical_notes: technicalNotes } : {}),
+    ...(followupQuestions.length ? { followup_questions: followupQuestions } : {}),
+    ...(positives.length ? { positives } : {}),
+    ...(ruleExplanation ? { rule_explanation_zh: ruleExplanation } : {}),
+    ...(fluencyTip ? { fluency_tip_zh: fluencyTip } : {}),
+  };
+  const parsed = coachAnalysisSchema.safeParse(result);
+  return parsed.success && Object.keys(parsed.data).length > 0 ? parsed.data : undefined;
 }
 
 /** 模型常漂移字段名与枚举，先归一化再用 schema 校验，避免整段反馈被丢弃。 */
@@ -72,6 +204,7 @@ function normalizeTurn(input: unknown, request: CoachRequest): unknown {
     .filter((item) => item.quote && item.correction)
     .slice(0, 2);
   const star = raw.star_feedback && typeof raw.star_feedback === 'object' ? raw.star_feedback as Record<string, unknown> : null;
+  const analysis = normalizeAnalysis(raw.analysis ?? raw);
   return {
     ack: asText(raw.ack) || asText(raw.summary) || '已收到这次回答，下面给出一个优先改进点。',
     errors,
@@ -94,6 +227,7 @@ function normalizeTurn(input: unknown, request: CoachRequest): unknown {
       ? asText(raw.next_action)
       : (errors.length ? 'reanswer_same_question' : 'next_question'),
     ...(['shaky', 'stable'].includes(asText(raw.mastery)) ? { mastery: asText(raw.mastery) } : {}),
+    ...(analysis ? { analysis } : {}),
   };
 }
 
@@ -111,12 +245,28 @@ export class OpenAICompatibleCoach implements CoachProvider {
           body: JSON.stringify({
             model: this.config.model, temperature: 0.2, response_format: { type: 'json_object' },
             messages: [
-              { role: 'system', content: 'You are an English speaking coach. Return one JSON object only. The server controls flow and objectives. Give at most two errors and exactly one next_action. Never invent interview results. Pronunciation evidence must be audio when assessment exists, otherwise unverified.' },
+              { role: 'system', content: 'You are an English speaking coach. Return one JSON object only. The server controls flow and objectives. Give at most two errors and exactly one next_action. Never invent interview results. Pronunciation evidence must be audio when assessment exists, otherwise unverified. Also fill the analysis object: assess only the dimensions relevant to the question type, mark content points that were covered, list actively used chunks with a 1-6 mastery level, state communication goals, and add technical notes plus likely follow-up interview questions when relevant.' },
               { role: 'user', content: JSON.stringify({
-                mode: request.mode, objective: request.objective, question: request.promptEn, transcript: request.transcript,
-                transcript_source: request.transcriptSource, has_audio_assessment: request.hasAudioAssessment,
+                mode: request.mode, question_type: request.questionType, objective: request.objective, question: request.promptEn,
+                transcript: request.transcript, transcript_source: request.transcriptSource, has_audio_assessment: request.hasAudioAssessment,
+                scores: request.scores ?? null, fluency: request.fluency ?? null, low_score_words: request.lowScoreWords ?? [],
                 recent_summaries: request.recentSummaries ?? [], correction_note: attempt > 0 ? String(lastError).slice(0, 300) : undefined,
-                schema: { ack: 'string (required)', errors: '[{type:part_of_speech|collocation|tense|structure|pronunciation|word_choice, quote, correction, why_zh, chunk?, evidence:text|audio|unverified}]', improved_answer_en: 'string', role_reply_en: 'string?', followup_question_en: 'string?', star_feedback: '{missing: (situation|task|action|result)[], pending_result: boolean}?', next_action: 'reanswer_same_question|answer_followup|next_question|finish_day', mastery: 'shaky|stable?' },
+                schema: {
+                  ack: 'string (required)', errors: '[{type:part_of_speech|collocation|tense|structure|pronunciation|word_choice, quote, correction, why_zh, chunk?, evidence:text|audio|unverified}]',
+                  improved_answer_en: 'string', role_reply_en: 'string?', followup_question_en: 'string?',
+                  star_feedback: '{missing: (situation|task|action|result)[], pending_result: boolean}?',
+                  next_action: 'reanswer_same_question|answer_followup|next_question|finish_day', mastery: 'shaky|stable?',
+                  analysis: {
+                    dimensions: '[{dimension:content|grammar|vocabulary|fluency|pronunciation|chunks|communication|technical, level:strong|on_track|needs_work, note_zh}] (only primary/secondary dimensions)',
+                    content_points: '[{label_en, label_zh?, covered:boolean}] (for questions with core points)',
+                    positives: '[string] (max 3 natural expressions the user actively used)',
+                    chunks: '[{chunk, level:1-6, used:boolean, note_zh?}] (actively used or worth reviewing)',
+                    communication_goals: '[{goal, goal_zh?, achieved:boolean, note_zh?}] (conversation and workplace only)',
+                    technical_notes: '[{label_zh, note_zh}] (interview only)',
+                    followup_questions: '[string] (interview only, max 4)',
+                    rule_explanation_zh: 'string?', fluency_tip_zh: 'string?',
+                  },
+                },
               }) },
             ],
           }),

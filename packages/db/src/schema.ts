@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { boolean, date, index, integer, jsonb, numeric, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
-import type { CoachOutput, FluencyMetrics, Objective, QuestionSnapshot, Scores, WordTiming } from '@spoken/domain';
+import type { AttemptAnalysis, CoachOutput, FluencyMetrics, Objective, QuestionSnapshot, Scores, WordTiming } from '@spoken/domain';
 
 export const users = pgTable('users', {
   id: uuid('id').primaryKey(),
@@ -64,6 +64,7 @@ export const attempts = pgTable('attempts', {
   evalStatus: text('eval_status', { enum: ['queued', 'running', 'done', 'failed', 'quota_blocked', 'skipped'] }).notNull().default('queued'),
   scores: jsonb('scores').$type<Scores>(), billingStatus: text('billing_status', { enum: ['billable', 'not_billed', 'unknown'] }).notNull().default('not_billed'),
   provider: text('provider').notNull().default('pending'), coach: jsonb('coach').$type<CoachOutput>(), errorMessage: text('error_message'),
+  analysis: jsonb('analysis').$type<AttemptAnalysis>(),
   submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull().defaultNow(), createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
@@ -106,6 +107,21 @@ export const errorOccurrences = pgTable('error_occurrences', {
   attemptId: uuid('attempt_id').notNull().references(() => attempts.id, { onDelete: 'cascade' }), quote: text('quote'), correction: text('correction'),
   evidence: text('evidence', { enum: ['text', 'audio', 'unverified'] }).notNull(), createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const chunkItems = pgTable('chunk_items', {
+  id: uuid('id').primaryKey(), userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  chunk: text('chunk').notNull(), normalized: text('normalized').notNull(),
+  level: integer('level').notNull().default(1), uses: integer('uses').notNull().default(0),
+  firstSeen: timestamp('first_seen', { withTimezone: true }).notNull(), lastSeen: timestamp('last_seen', { withTimezone: true }).notNull(),
+}, (table) => [unique('chunk_items_user_normalized_unique').on(table.userId, table.normalized)]);
+
+export const chunkOccurrences = pgTable('chunk_occurrences', {
+  id: uuid('id').primaryKey(), userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  chunkItemId: uuid('chunk_item_id').notNull().references(() => chunkItems.id, { onDelete: 'cascade' }),
+  attemptId: uuid('attempt_id').notNull().references(() => attempts.id, { onDelete: 'cascade' }),
+  used: boolean('used').notNull().default(false), level: integer('level').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [unique('chunk_occurrences_item_attempt_unique').on(table.chunkItemId, table.attemptId)]);
 
 export const reviewSchedule = pgTable('review_schedule', {
   id: uuid('id').primaryKey(), userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }), itemType: text('item_type', { enum: ['error', 'chunk', 'question', 'pronunciation'] }).notNull(),

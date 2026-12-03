@@ -46,6 +46,14 @@ describe('storage and local providers', () => {
         errors: [{ type: 'topic_deviation', quote: 'discuss about', correction: 'discuss', why_zh: 'discuss 是及物动词。' }],
         improved_answer_en: 'I discussed the budget.',
         next_action: 'next_question',
+        analysis: {
+          dimensions: [{ dimension: 'grammar_accuracy', level: 'good', note_zh: '时态正确。' }],
+          content_points: [{ point_en: 'Explain the risk', covered: true }],
+          chunks: [{ text: 'verify whether', mastery_level: 4, actively_used: true }],
+          communication_goals: [{ name: 'Reach an agreement', achieved: true }],
+          positives: ['That works for me.'],
+          fluency_tip: '减少 I would like to。',
+        },
       }) } }],
     }), { status: 200, headers: { 'content-type': 'application/json' } });
     try {
@@ -59,6 +67,11 @@ describe('storage and local providers', () => {
       expect(result.fallback).toBe(false);
       expect(result.ack).toBe('Good effort.');
       expect(result.errors[0]).toMatchObject({ type: 'word_choice', evidence: 'unverified' });
+      expect(result.analysis?.dimensions?.[0]).toMatchObject({ dimension: 'grammar', level: 'strong' });
+      expect(result.analysis?.content_points?.[0]).toMatchObject({ label_en: 'Explain the risk', covered: true });
+      expect(result.analysis?.chunks?.[0]).toMatchObject({ chunk: 'verify whether', level: 4, used: true });
+      expect(result.analysis?.communication_goals?.[0]).toMatchObject({ goal: 'Reach an agreement', achieved: true });
+      expect(result.analysis?.fluency_tip_zh).toBe('减少 I would like to。');
     } finally {
       globalThis.fetch = original;
     }

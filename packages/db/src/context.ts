@@ -1,4 +1,4 @@
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import postgres from 'postgres';
 import { loadLocalEnvironment } from './environment.js';
@@ -97,18 +97,21 @@ export async function initializeDatabase(options: DatabaseOptions = {}): Promise
 }
 
 export async function runMigrations(database: SpokenDatabase): Promise<void> {
-  const migrationUrl = new URL('../migrations/0001_initial.sql', import.meta.url);
-  const sql = await readFile(migrationUrl, 'utf8');
-  const statements = sql.split(/;\s*(?:\r?\n|$)/).map((part) => part.trim()).filter((part) => part.replace(/--.*$/gm, '').trim().length > 0);
+  const directory = new URL('../migrations/', import.meta.url);
+  const files = (await readdir(directory)).filter((file) => file.endsWith('.sql')).sort();
   await database.transaction(async (transaction) => {
     if (transaction.driver === 'postgres') await transaction.query('select pg_advisory_xact_lock(742391084)');
     await transaction.query(`create table if not exists schema_migrations (
       version text primary key, applied_at timestamptz not null default now()
     )`);
-    const version = '0001_initial';
-    const applied = await transaction.one('select version from schema_migrations where version = $1', [version]);
-    if (applied) return;
-    for (const statement of statements) await transaction.query(statement);
-    await transaction.query('insert into schema_migrations(version) values ($1)', [version]);
+    for (const file of files) {
+      const version = file.replace(/\.sql$/, '');
+      const applied = await transaction.one('select version from schema_migrations where version = $1', [version]);
+      if (applied) continue;
+      const sql = await readFile(new URL(file, directory), 'utf8');
+      const statements = sql.split(/;\s*(?:\r?\n|$)/).map((part) => part.trim()).filter((part) => part.replace(/--.*$/gm, '').trim().length > 0);
+      for (const statement of statements) await transaction.query(statement);
+      await transaction.query('insert into schema_migrations(version) values ($1)', [version]);
+    }
   });
 }
