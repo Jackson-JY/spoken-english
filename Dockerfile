@@ -27,7 +27,11 @@ CMD ["./node_modules/.bin/tsx", "apps/api/src/index.ts"]
 # worker 额外安装 ffmpeg，用于上传音频转码；api 镜像不承载转码
 FROM api-runtime AS worker-runtime
 USER root
-RUN apt-get update \
+ARG APT_MIRROR=mirrors.aliyun.com
+RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources; do \
+      [ -f "$f" ] && sed -i "s|deb.debian.org|${APT_MIRROR}|g" "$f" || true; \
+    done \
+    && apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 USER node

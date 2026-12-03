@@ -21,6 +21,11 @@ for key in ADMIN_PASSWORD USER_PASSWORD WEB_ORIGIN; do
   fi
 done
 
+set -a
+# shellcheck disable=SC1091
+. ./.env
+set +a
+
 mkdir -p deploy/web
 
 if [ "${1:-}" != "--skip-web" ]; then
@@ -57,6 +62,10 @@ curl -fsS http://127.0.0.1:3000/api/health || {
 echo
 
 if command -v nginx >/dev/null 2>&1; then
+  if [ -n "${SERVER_NAME:-}" ] && [ -f deploy/nginx/spoken.conf ]; then
+    echo "==> 写入 nginx 站点配置（server_name=$SERVER_NAME）"
+    sed "s/@@SERVER_NAME@@/$SERVER_NAME/" deploy/nginx/spoken.conf > /etc/nginx/conf.d/spoken.conf
+  fi
   nginx -t
   systemctl reload nginx
   echo "nginx 已重新加载"
