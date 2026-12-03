@@ -79,7 +79,7 @@ export class Store {
       const questionId = randomUUID();
       const cursor: SessionCursor = { sessionQuestionId: questionId, round: 1, pendingAction: 'answer', shownHint: false };
       await transaction.query(`insert into sessions(id, user_id, mode, kind, status, cursor, total, assessor, coach)
-        values ($1, $2, $3, $4, 'active', $5::jsonb, $6, $7, $8)`, [sessionId, userId, mode, kind, JSON.stringify(cursor), kind === 'diagnostic' ? 6 : 6, assessor, coach]);
+        values ($1, $2, $3, $4, 'active', $5::jsonb, $6, $7, $8)`, [sessionId, userId, mode, kind, cursor, kind === 'diagnostic' ? 6 : 6, assessor, coach]);
       await store.insertSessionQuestion(userId, sessionId, questionId, 1, planned);
     });
     const bundle = await this.sessionBundle(userId, sessionId);
@@ -129,12 +129,12 @@ export class Store {
       ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb)`, [
         input.id, input.userId, input.sessionId, input.sessionQuestionId, previous.length + 1, input.answerType,
         input.hintRequested, input.clientAttemptId, input.audioKey, input.audioMime, input.textAnswer, input.textAnswer,
-        session.mode === 'shadowing' ? 'scripted' : 'unscripted', JSON.stringify({ locale: process.env.AZURE_SPEECH_VOICE_LOCALE || 'en-US', granularity: 'Phoneme', miscue: session.mode === 'shadowing', referenceAnswer: snapshot.referenceAnswer ?? null }),
+        session.mode === 'shadowing' ? 'scripted' : 'unscripted', { locale: process.env.AZURE_SPEECH_VOICE_LOCALE || 'en-US', granularity: 'Phoneme', miscue: session.mode === 'shadowing', referenceAnswer: snapshot.referenceAnswer ?? null },
       ]);
       const cursor: SessionCursor = { ...session.cursor, pendingAction: 'wait' };
-      await transaction.query('update sessions set cursor = $1::jsonb where id = $2 and user_id = $3', [JSON.stringify(cursor), session.id, input.userId]);
+      await transaction.query('update sessions set cursor = $1::jsonb where id = $2 and user_id = $3', [cursor, session.id, input.userId]);
       await transaction.query(`insert into jobs(id, kind, payload, dedupe_key) values ($1, 'evaluate', $2::jsonb, $3)
-        on conflict(kind, dedupe_key) do nothing`, [randomUUID(), JSON.stringify({ attemptId: input.id, userId: input.userId }), input.id]);
+        on conflict(kind, dedupe_key) do nothing`, [randomUUID(), { attemptId: input.id, userId: input.userId }, input.id]);
       return { id: input.id, duplicate: false };
     });
     const attempt = await this.attemptView(input.userId, attemptId.id);
@@ -175,7 +175,7 @@ export class Store {
         if (decision.complete) {
           await transaction.query(`update sessions set status = 'completed', ended_at = now(), cursor = $1::jsonb,
             active_seconds = (select coalesce(sum(audio_ms), 0) / 1000 from attempts where session_id = $2 and user_id = $3)
-            where id = $2 and user_id = $3`, [JSON.stringify(decision.cursor), sessionId, userId]);
+            where id = $2 and user_id = $3`, [decision.cursor, sessionId, userId]);
           await store.createHandbook(userId, sessionId);
         } else {
           const nextSeq = question.seq + 1;
@@ -184,10 +184,10 @@ export class Store {
           const nextId = randomUUID();
           await store.insertSessionQuestion(userId, sessionId, nextId, nextSeq, planned, attempts.at(-1)?.id ?? null);
           const cursor: SessionCursor = { sessionQuestionId: nextId, round: 1, pendingAction: 'answer', shownHint: false };
-          await transaction.query('update sessions set cursor = $1::jsonb where id = $2 and user_id = $3', [JSON.stringify(cursor), sessionId, userId]);
+          await transaction.query('update sessions set cursor = $1::jsonb where id = $2 and user_id = $3', [cursor, sessionId, userId]);
         }
       } else {
-        await transaction.query('update sessions set cursor = $1::jsonb where id = $2 and user_id = $3', [JSON.stringify(decision.cursor), sessionId, userId]);
+        await transaction.query('update sessions set cursor = $1::jsonb where id = $2 and user_id = $3', [decision.cursor, sessionId, userId]);
         await transaction.query(`update session_questions set shown_hint = $1, correction_rounds = correction_rounds + $2
           where id = $3 and user_id = $4`, [decision.cursor.shownHint, decision.correctionRoundsDelta, question.id, userId]);
       }
@@ -322,14 +322,14 @@ export class Store {
       await transaction.query(`update attempts set audio_ms = $1, eval_audio_ms = $2, raw_transcript = $3,
         scores = $4::jsonb, provider = $5, billing_status = $6, coach = $7::jsonb, eval_status = 'done',
         error_message = null, updated_at = now() where id = $8 and user_id = $9`, [
-        input.audioMs, input.evalAudioMs, input.rawTranscript, input.scores ? JSON.stringify(input.scores) : null,
-        input.provider, input.billingStatus, JSON.stringify(input.coach), input.attemptId, processing.attempt.user_id,
+        input.audioMs, input.evalAudioMs, input.rawTranscript, input.scores ?? null,
+        input.provider, input.billingStatus, input.coach, input.attemptId, processing.attempt.user_id,
       ]);
       await transaction.query(`insert into attempt_evals(attempt_id, user_id, words, fluency, raw_result, azure_request_id)
         values ($1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6) on conflict(attempt_id) do update set
         words = excluded.words, fluency = excluded.fluency, raw_result = excluded.raw_result, azure_request_id = excluded.azure_request_id`, [
-        input.attemptId, processing.attempt.user_id, JSON.stringify(input.words), JSON.stringify(fluency),
-        JSON.stringify(input.rawResult ?? null), input.azureRequestId ?? null,
+        input.attemptId, processing.attempt.user_id, input.words, fluency,
+        input.rawResult ?? null, input.azureRequestId ?? null,
       ]);
       await store.recordErrors(processing.attempt.user_id, input.attemptId, input.coach.errors);
       if (processing.attempt.answer_type === 'transfer_retest' && input.coach.errors.length === 0) {
@@ -338,7 +338,7 @@ export class Store {
       }
       const pendingAction = evaluationPrimaryAction({ kind: processing.session.kind, round: processing.session.cursor.round, evalStatus: 'done', coach: input.coach });
       const cursor: SessionCursor = { ...processing.session.cursor, pendingAction };
-      await transaction.query('update sessions set cursor = $1::jsonb where id = $2 and user_id = $3', [JSON.stringify(cursor), processing.session.id, processing.attempt.user_id]);
+      await transaction.query('update sessions set cursor = $1::jsonb where id = $2 and user_id = $3', [cursor, processing.session.id, processing.attempt.user_id]);
       if (input.provider === 'azure' && input.billingStatus === 'billable') {
         const period = new Date().toISOString().slice(0, 7);
         await transaction.query(`insert into usage_ledger(id, user_id, attempt_id, period, source, audio_ms)
@@ -359,7 +359,7 @@ export class Store {
       const canRetrySafely = status === 'failed' && billingStatus === 'not_billed'
         && processing.session.kind !== 'diagnostic' && processing.session.cursor.round < 3;
       const cursor: SessionCursor = { ...processing.session.cursor, pendingAction: canRetrySafely ? 'retry' : 'next' };
-      await transaction.query('update sessions set cursor = $1::jsonb where id = $2 and user_id = $3', [JSON.stringify(cursor), processing.session.id, processing.attempt.user_id]);
+      await transaction.query('update sessions set cursor = $1::jsonb where id = $2 and user_id = $3', [cursor, processing.session.id, processing.attempt.user_id]);
     });
   }
 
@@ -428,7 +428,7 @@ export class Store {
 
   async audit(adminId: string, action: string, targetType: string, targetId: string, before: unknown, after: unknown): Promise<void> {
     await this.db.query(`insert into audit_logs(id, admin_user_id, action, target_type, target_id, before_value, after_value)
-      values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)`, [randomUUID(), adminId, action, targetType, targetId, JSON.stringify(before ?? null), JSON.stringify(after ?? null)]);
+      values ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)`, [randomUUID(), adminId, action, targetType, targetId, before ?? null, after ?? null]);
   }
 
   private async planQuestion(userId: string, mode: SessionMode, kind: SessionKind, sequence: number, coveredTags: string[], seed: string): Promise<PlannedQuestion & { questionId?: string }> {
@@ -455,7 +455,7 @@ export class Store {
     });
     await this.db.query(`insert into session_questions(id, session_id, user_id, question_id, question_snapshot, origin, objective, generated_from_attempt_id, seq)
       values ($1,$2,$3,$4,$5::jsonb,$6,$7::jsonb,$8,$9)`, [id, sessionId, userId, planned.questionId ?? null,
-      JSON.stringify(snapshot), planned.origin, JSON.stringify(planned.objective), generatedFromAttemptId, seq]);
+      snapshot, planned.origin, planned.objective, generatedFromAttemptId, seq]);
   }
 
   private async recordErrors(userId: string, attemptId: string, errors: CoachError[]): Promise<void> {

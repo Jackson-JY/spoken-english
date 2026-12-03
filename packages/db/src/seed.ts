@@ -19,7 +19,7 @@ export async function seedDatabase(database: SpokenDatabase): Promise<void> {
     await database.query(`insert into questions(id, set_key, version, owner_user_id, mode, prompt_en, reference_answer, objective, tags)
       values ($1, 'baseline_v1', 1, null, $2, $3, $4, $5::jsonb, $6::text[])
       on conflict(id) do nothing`, [question.id, question.mode, question.promptEn, question.referenceAnswer ?? null,
-      JSON.stringify(question.objective), question.objective.tags]);
+      question.objective, question.objective.tags]);
   }
   await database.query(`insert into templates(key, content) values
     ('coach_ack', 'You communicated the main idea. Focus on one precise improvement in the next answer.'),
