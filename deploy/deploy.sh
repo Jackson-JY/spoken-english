@@ -63,8 +63,9 @@ echo
 
 if command -v nginx >/dev/null 2>&1; then
   if [ -n "${SERVER_NAME:-}" ] && [ -f deploy/nginx/spoken.conf ]; then
-    echo "==> 写入 nginx 站点配置（server_name=$SERVER_NAME）"
-    sed "s/@@SERVER_NAME@@/$SERVER_NAME/" deploy/nginx/spoken.conf > /etc/nginx/conf.d/spoken.conf
+    echo "==> 写入 nginx 站点配置（server_name=$SERVER_NAME, port=${SPOKEN_PORT:-8088}）"
+    sed -e "s/@@SERVER_NAME@@/$SERVER_NAME/" -e "s/@@SPOKEN_PORT@@/${SPOKEN_PORT:-8088}/g" \
+      deploy/nginx/spoken.conf > /etc/nginx/conf.d/spoken.conf
   fi
   nginx -t
   systemctl reload nginx
