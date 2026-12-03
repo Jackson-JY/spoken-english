@@ -62,6 +62,8 @@ echo "==> 切换应用为 HTTPS 配置"
 sed -i "s|^WEB_ORIGIN=.*|WEB_ORIGIN=https://$DOMAIN|" .env
 grep -q '^COOKIE_SECURE=' .env && sed -i 's|^COOKIE_SECURE=.*|COOKIE_SECURE=true|' .env || echo 'COOKIE_SECURE=true' >> .env
 sed -i "s|^SERVER_NAME=.*|SERVER_NAME=$DOMAIN|" .env
+# 前面 source 过旧值，避免 compose 插值继续用 false
+unset COOKIE_SECURE
 docker compose up -d api >/dev/null
 
 echo "==> 验证"
