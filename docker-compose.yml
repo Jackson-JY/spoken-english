@@ -1,0 +1,67 @@
+name: spoken
+
+x-runtime: &runtime
+  image: spoken-runtime:local
+  build:
+    context: .
+    target: runtime
+  env_file: .env
+  environment:
+    NODE_ENV: production
+    NODE_OPTIONS: --no-experimental-websocket
+    HOST: 0.0.0.0
+    PORT: "3000"
+    STORAGE_DRIVER: local
+    LOCAL_STORAGE_DIR: /data/storage
+    COOKIE_SECURE: "true"
+  volumes:
+    - storage:/data/storage
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  api:
+    <<: *runtime
+    command: ["./node_modules/.bin/tsx", "apps/api/src/index.ts"]
+    ports:
+      - "127.0.0.1:3000:3000"
+    mem_limit: 320m
+    memswap_limit: 768m
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+  worker:
+    <<: *runtime
+    command: ["./node_modules/.bin/tsx", "apps/worker/src/index.ts"]
+    depends_on:
+      api:
+        condition: service_healthy
+    mem_limit: 512m
+    memswap_limit: 1g
+
+  # 一次性构建任务：把前端产物输出到宿主机 deploy/web，交给宿主机 nginx 托管。
+  # 用法：docker compose --profile build run --rm web-build
+  web-build:
+    build:
+      context: .
+      target: web-dist
+    image: spoken-web-dist:local
+    profiles: ["build"]
+    volumes:
+      - ./deploy/web:/out
+    command: ["sh", "-c", "rm -rf /out/* && cp -r /app/apps/web/dist/. /out/ && echo web dist copied to ./deploy/web"]
+
+volumes:
+  storage:
