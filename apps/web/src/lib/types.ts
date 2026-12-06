@@ -28,6 +28,7 @@ export interface DashboardData {
   quota: Quota;
   today: { minutes: number; sessions: number };
   dueReviews: number;
+  chunks?: { count: number };
   nextDayNo?: number;
   latestSession?: SessionView | null;
 }
@@ -161,9 +162,19 @@ export interface AnalysisError {
 
 export interface ChunkUsage {
   chunk: string;
+  meaning_zh?: string;
   level: number;
   used: boolean;
   note_zh?: string;
+}
+
+export interface ChunkItem {
+  chunk: string;
+  meaningZh: string | null;
+  level: number;
+  uses: number;
+  firstSeen: string;
+  lastSeen: string;
 }
 
 export interface ContentCoverage {
@@ -203,6 +214,13 @@ export interface TechnicalNote {
   note_zh: string;
 }
 
+export interface TranscriptReview {
+  original: string;
+  corrected: string;
+  corrections: Array<{ heard: string; corrected: string; reason_zh: string; applied: boolean }>;
+  note_zh: string;
+}
+
 export interface AttemptAnalysis {
   version: 1;
   question_type: QuestionType;
@@ -212,6 +230,7 @@ export interface AttemptAnalysis {
   chunks: ChunkUsage[];
   text_fluency: TextFluency;
   pronunciation: PronunciationAnalysis;
+  transcript_review?: TranscriptReview;
   communication: CommunicationCheck[];
   technical: { notes: TechnicalNote[]; followup_questions: string[] };
   positives: string[];

@@ -5,6 +5,7 @@ import type {
   Attempt,
   AttemptReport,
   AuditItem,
+  ChunkItem,
   DailyReport,
   DashboardData,
   ErrorItem,
@@ -152,10 +153,6 @@ export const api = {
     },
     get: (id: string) => apiFetch<{ attempt: Attempt }>(`/attempts/${encodeURIComponent(id)}`),
     report: (id: string) => apiFetch<AttemptReport>(`/attempts/${encodeURIComponent(id)}/report`),
-    revise: (id: string, revisedTranscript: string, suspectedMisjudgement: boolean) =>
-      apiFetch<{ attempt: Attempt }>(`/attempts/${encodeURIComponent(id)}/transcript`, {
-        method: 'PATCH', body: { revisedTranscript, suspectedMisjudgement },
-      }),
   },
   reports: {
     daily: (date: string) => apiFetch<DailyReport>(`/reports/daily?date=${encodeURIComponent(date)}`),
@@ -168,6 +165,7 @@ export const api = {
       }),
   },
   handbook: () => apiFetch<{ items: HandbookItem[] }>('/handbook'),
+  chunks: () => apiFetch<{ items: ChunkItem[] }>('/chunks'),
   stats: () => apiFetch<StatsData>('/stats'),
   errors: () => apiFetch<{ items: ErrorItem[] }>('/errors'),
   admin: {

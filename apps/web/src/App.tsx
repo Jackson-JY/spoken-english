@@ -8,6 +8,7 @@ import { AttemptPage } from './pages/AttemptPage';
 import { AttemptReportPage } from './pages/AttemptReportPage';
 import { DailyReportPage } from './pages/DailyReportPage';
 import { ReviewPage } from './pages/ReviewPage';
+import { ChunksPage } from './pages/ChunksPage';
 import { ErrorsPage } from './pages/ErrorsPage';
 import { HandbookPage } from './pages/HandbookPage';
 import { StatsPage } from './pages/StatsPage';
@@ -32,6 +33,7 @@ export function App() {
           <Route path="/attempts/:attemptId/report" element={<AttemptReportPage />} />
           <Route path="/reports/daily" element={<DailyReportPage />} />
           <Route path="/review" element={<ReviewPage />} />
+          <Route path="/chunks" element={<ChunksPage />} />
           <Route path="/errors" element={<ErrorsPage />} />
           <Route path="/handbook" element={<HandbookPage />} />
           <Route path="/stats" element={<StatsPage />} />

@@ -114,6 +114,7 @@ export const errorOccurrences = pgTable('error_occurrences', {
 export const chunkItems = pgTable('chunk_items', {
   id: uuid('id').primaryKey(), userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   chunk: text('chunk').notNull(), normalized: text('normalized').notNull(),
+  meaningZh: text('meaning_zh'),
   level: integer('level').notNull().default(1), uses: integer('uses').notNull().default(0),
   firstSeen: timestamp('first_seen', { withTimezone: true }).notNull(), lastSeen: timestamp('last_seen', { withTimezone: true }).notNull(),
 }, (table) => [unique('chunk_items_user_normalized_unique').on(table.userId, table.normalized)]);

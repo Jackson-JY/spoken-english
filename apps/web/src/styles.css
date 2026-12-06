@@ -454,6 +454,16 @@ td code { white-space: nowrap; }
 .chunk-list { display: grid; gap: 8px; }
 .chunk-item { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--neutral-200); border-radius: var(--radius-md); }
 .chunk-item small { color: var(--neutral-500); }
+.chunk-pair { display: grid; gap: 2px; flex: 1; min-width: 150px; }
+.chunk-en { font-weight: 650; color: var(--neutral-800); }
+.chunk-zh { font-size: 13px; color: var(--neutral-600); }
+.chunk-meta { display: flex; align-items: center; gap: 8px; }
+.chunk-review-en { font-size: 24px; font-weight: 650; color: var(--primary-800); margin: 10px 0 8px; line-height: 1.4; }
+.chunk-review-zh { font-size: 17px; color: var(--neutral-700); margin: 0 0 16px; }
+.dimension-table { min-width: 0; }
+.data-table.dimension-table th, .data-table.dimension-table td { white-space: normal; vertical-align: top; }
+.data-table.dimension-table td:first-child { font-weight: 650; }
+.data-table.dimension-table th:last-child, .data-table.dimension-table td:last-child { text-align: right; }
 .technical-list { display: grid; gap: 10px; }
 .technical-list p { margin: 2px 0 0; color: var(--neutral-600); font-size: 14px; }
 .next-step-card { background: linear-gradient(135deg, var(--primary-50), var(--neutral-0)); }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAttempt } from '../lib/useAttempt';
@@ -98,7 +98,7 @@ function FeedbackView({ attempt, session, sessionId, actionPending, actionError,
   return <>
     <ScoreCard attempt={attempt} />
     {attempt.feedback
-      ? <L1FeedbackCard feedback={attempt.feedback} attemptId={attempt.id} sessionId={sessionId} />
+      ? <L1FeedbackCard feedback={attempt.feedback} attempt={attempt} />
       : attempt.coach && <section className="card feedback-card"><div className="section-heading"><h2>教练总结</h2>{attempt.coach.provider === 'template' && <Badge tone="info">模板反馈</Badge>}</div><p>{attempt.coach.ack}</p>{attempt.coach.role_reply_en && <p className="english-text">{attempt.coach.role_reply_en}</p>}</section>}
     <PlaybackAndTranscript attempt={attempt} />
     {!attempt.feedback && attempt.coach && <section className="card corrections-card"><div className="section-heading"><h2>优先改正这些表达</h2><Badge>{attempt.coach.errors.length} 条</Badge></div>{attempt.coach.errors.length ? <div className="correction-list">{attempt.coach.errors.map((correction, index) => <CorrectionRow key={`${correction.quote}-${index}`} correction={correction} index={index} />)}</div> : <EmptyState title="本轮没有纠错项" description="保留当前表达，继续在新题目中练习。" />}{attempt.coach.improved_answer_en && <div className="improved-answer"><Badge tone="success">保留你的原意</Badge><p>{attempt.coach.improved_answer_en}</p></div>}</section>}
@@ -111,28 +111,36 @@ const levelLabels: Record<string, string> = {
   strong: '稳定', on_track: '基本达成', needs_work: '需加强', not_assessed: '未评估',
 };
 
-function L1FeedbackCard({ feedback, attemptId, sessionId }: { feedback: L1Feedback; attemptId: string; sessionId: string }) {
-  const reportLink = `/attempts/${attemptId}/report${sessionId ? `?sessionId=${sessionId}` : ''}`;
+const correctionTypeLabels: Record<string, string> = {
+  part_of_speech: '词性', collocation: '搭配', tense: '时态', structure: '句子结构', pronunciation: '发音', word_choice: '用词',
+};
+
+function L1FeedbackCard({ feedback, attempt }: { feedback: L1Feedback; attempt: Attempt }) {
+  const chunks = attempt.analysis?.chunks ?? feedback.chunks;
   return <>
     <section className="card feedback-card">
-      <div className="section-heading"><div><span className="eyebrow">01 · 整体评价</span><h2>本轮反馈</h2></div><Badge tone={feedback.next.action === 'retry' ? 'warning' : 'success'}>{feedback.next.action === 'retry' ? '继续本题' : '可以推进'}</Badge></div>
-      <p className="english-text">{feedback.overall_en}</p>
+      <div className="section-heading"><div><span className="eyebrow">01 · 整体评价</span><h2>本次回答评价</h2></div><Badge tone={feedback.next.action === 'retry' ? 'warning' : 'success'}>{feedback.next.action === 'retry' ? '继续本题' : '可以推进'}</Badge></div>
       <p>{feedback.overall_zh}</p>
     </section>
     {feedback.dimensions.length > 0 && <section className="card">
       <div className="section-heading"><span className="eyebrow">02 · 维度表现</span></div>
-      <div className="dimension-grid">{feedback.dimensions.map((item) => <div key={item.dimension} className={`dimension-item level-${item.level}`}><div><strong>{dimensionLabels[item.dimension] ?? item.dimension}</strong><Badge tone={item.level === 'needs_work' ? 'warning' : item.level === 'strong' ? 'success' : 'info'}>{levelLabels[item.level]}</Badge></div><p>{item.note_zh}</p>{typeof item.score === 'number' && <small>{Math.round(item.score)} 分</small>}</div>)}</div>
+      <div className="table-scroll">
+        <table className="data-table dimension-table">
+          <caption className="sr-only">本题各维度表现</caption>
+          <thead><tr><th scope="col">维度</th><th scope="col">表现</th><th scope="col">说明</th><th scope="col">得分</th></tr></thead>
+          <tbody>{feedback.dimensions.map((item) => <tr key={item.dimension}><td>{dimensionLabels[item.dimension] ?? item.dimension}</td><td><Badge tone={item.level === 'needs_work' ? 'warning' : item.level === 'strong' ? 'success' : 'info'}>{levelLabels[item.level]}</Badge></td><td>{item.note_zh}</td><td>{typeof item.score === 'number' ? Math.round(item.score) : '—'}</td></tr>)}</tbody>
+        </table>
+      </div>
     </section>}
     {feedback.positives.length > 0 && <section className="card"><div className="section-heading"><span className="eyebrow">03 · 优秀表达</span></div><ul className="plain-list">{feedback.positives.map((item) => <li key={item}>{item}</li>)}</ul></section>}
-    {feedback.key_errors.length > 0 && <section className="card corrections-card"><div className="section-heading"><div><span className="eyebrow">04 · 重点纠正</span><h2>优先改正 1–2 个问题</h2></div><Badge>{feedback.key_errors.length} 条</Badge></div><div className="correction-list">{feedback.key_errors.map((correction, index) => <CorrectionRow key={`${correction.quote}-${index}`} correction={correction} index={index} />)}</div>{feedback.rule_explanation_zh && <div className="rule-note"><strong>05 · 规则说明</strong><p>{feedback.rule_explanation_zh}</p></div>}</section>}
-    {feedback.improved_answer_en && <section className="card"><div className="section-heading"><div><span className="eyebrow">06 · 自然参考</span><h2>保留你的原意</h2></div><Badge tone="success">参考答案</Badge></div><p className="english-text">{feedback.improved_answer_en}</p></section>}
-    {feedback.chunks.length > 0 && <section className="card"><div className="section-heading"><span className="eyebrow">07 · 核心语块</span></div><div className="chunk-list">{feedback.chunks.map((chunk) => <div key={chunk.chunk} className="chunk-item"><span>{chunk.chunk}</span><Badge tone={chunk.used ? 'success' : 'neutral'}>{chunk.used ? `Level ${chunk.level}` : '待练习'}</Badge>{chunk.note_zh && <small>{chunk.note_zh}</small>}</div>)}</div></section>}
-    {feedback.fluency_tip_zh && <section className="card"><div className="section-heading"><span className="eyebrow">08 · 流利度建议</span></div><p>{feedback.fluency_tip_zh}</p></section>}
-    {feedback.technical_notes.length > 0 && <section className="card"><div className="section-heading"><span className="eyebrow">09 · 专业内容补充</span></div><div className="technical-list">{feedback.technical_notes.map((note) => <div key={note.label_zh}><strong>{note.label_zh}</strong><p>{note.note_zh}</p></div>)}</div></section>}
-    <section className="card next-step-card">
-      <div className="section-heading"><div><span className="eyebrow">10 · 后续训练</span><h2>{feedback.next.label_zh}</h2></div><Link className="text-link" to={reportLink}>查看单题报告<Icon name="arrow" size={16} /></Link></div>
-      <p className="muted">第 {feedback.next.round} / {feedback.next.max_rounds} 轮 · 后台已保存结构化分析，报告页可查看多轮对比。</p>
-    </section>
+    {feedback.key_errors.length > 0 && <section className="card corrections-card"><div className="section-heading"><div><span className="eyebrow">04 · 重点纠正</span><h2>优先改正 1–2 个问题</h2></div><Badge>{feedback.key_errors.length} 条</Badge></div><div className="correction-list">{feedback.key_errors.map((correction, index) => <CorrectionRow key={`${correction.quote}-${index}`} correction={correction} index={index} />)}</div>{feedback.rule_explanation_zh && <div className="rule-note"><strong>规则说明</strong><p>{feedback.rule_explanation_zh}</p></div>}</section>}
+    {feedback.improved_answer_en && <section className="card"><div className="section-heading"><div><span className="eyebrow">05 · 参考答案</span><h2>更自然、更流利的完整表达</h2></div><Badge tone="success">基于你的回答</Badge></div><p className="english-text">{feedback.improved_answer_en}</p><p className="muted">这段回答保留你的原意，补全了表达和衔接，可直接跟读。</p></section>}
+    {chunks.length > 0 && <section className="card">
+      <div className="section-heading"><div><span className="eyebrow">06 · 核心语块积累</span><h2>可复用的中英表达</h2></div><Link className="text-link" to="/chunks">去复习<Icon name="arrow" size={16} /></Link></div>
+      <div className="chunk-list">{chunks.map((chunk, index) => <div key={`${chunk.chunk}-${index}`} className="chunk-item"><div className="chunk-pair"><span className="chunk-en">{chunk.chunk}</span>{chunk.meaning_zh && <span className="chunk-zh">{chunk.meaning_zh}</span>}</div><div className="chunk-meta"><Badge tone={chunk.used ? 'success' : 'neutral'}>{chunk.used ? '已主动使用' : '推荐使用'}</Badge><small>第 {chunk.level} 级</small></div>{chunk.note_zh && <small>{chunk.note_zh}</small>}</div>)}</div>
+    </section>}
+    {feedback.fluency_tip_zh && <section className="card"><div className="section-heading"><span className="eyebrow">07 · 流利度建议</span></div><p>{feedback.fluency_tip_zh}</p></section>}
+    {feedback.technical_notes.length > 0 && <section className="card"><div className="section-heading"><span className="eyebrow">08 · 专业内容补充</span></div><div className="technical-list">{feedback.technical_notes.map((note) => <div key={note.label_zh}><strong>{note.label_zh}</strong><p>{note.note_zh}</p></div>)}</div></section>}
   </>;
 }
 
@@ -149,25 +157,13 @@ function ScoreCard({ attempt }: { attempt: Attempt }) {
 }
 
 function CorrectionRow({ correction, index }: { correction: Correction; index: number }) {
-  return <div className="correction-item"><span className="correction-number">{String(index + 1).padStart(2, '0')}</span><div><Badge>{correction.type}</Badge><p className="original-text">{correction.quote}</p><p className="corrected-text">{correction.correction}</p><p className="muted">{correction.why_zh}</p><small>证据来源：{correction.evidence === 'audio' ? '音频评测' : correction.evidence === 'text' ? '转写文本' : '未验证'}</small></div></div>;
+  return <div className="correction-item"><span className="correction-number">{String(index + 1).padStart(2, '0')}</span><div><Badge>{correctionTypeLabels[correction.type] ?? correction.type}</Badge><p className="original-text">{correction.quote}</p><p className="corrected-text">{correction.correction}</p><p className="muted">{correction.why_zh}</p><small>证据来源：{correction.evidence === 'audio' ? '音频评测' : correction.evidence === 'text' ? '转写文本' : '未验证'}</small></div></div>;
 }
 
 function PlaybackAndTranscript({ attempt }: { attempt: Attempt }) {
   const audioRef = useRef<HTMLAudioElement>(null);
-  const [transcript, setTranscript] = useState(attempt.revisedTranscript ?? attempt.rawTranscript ?? '');
-  const [suspected, setSuspected] = useState(Boolean(attempt.suspectedMisjudgement));
-  const [saved, setSaved] = useState(false);
-  useEffect(() => {
-    setTranscript(attempt.revisedTranscript ?? attempt.rawTranscript ?? '');
-    setSuspected(Boolean(attempt.suspectedMisjudgement));
-  }, [attempt.id, attempt.rawTranscript, attempt.revisedTranscript, attempt.suspectedMisjudgement]);
-  const revise = useMutation({
-    mutationFn: () => api.attempts.revise(attempt.id, transcript, suspected),
-    onSuccess: ({ attempt: updated }) => {
-      queryClient.setQueryData(['attempts', attempt.id], updated);
-      setSaved(true);
-    },
-  });
+  const review = attempt.analysis?.transcript_review;
+  const transcript = review?.corrected || attempt.revisedTranscript || attempt.rawTranscript || '';
   const seek = (startMs: number) => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -176,6 +172,10 @@ function PlaybackAndTranscript({ attempt }: { attempt: Attempt }) {
   };
   return <>
     {(attempt.audioUrl || attempt.words?.length) && <section className="card playback-card"><div className="section-heading"><div><span className="eyebrow">回听定位</span><h2>原音频与词级时间戳</h2></div>{typeof attempt.audioMs === 'number' && <Badge><Icon name="clock" size={14} />{formatDuration(attempt.audioMs)}</Badge>}</div>{attempt.audioUrl ? <audio ref={audioRef} className="audio-player" src={attempt.audioUrl} controls preload="none">你的浏览器不支持音频播放。</audio> : <InlineNotice tone="info">当前作答没有可回听音频。</InlineNotice>}{attempt.words?.length ? <div className="word-list" aria-label="点击单词跳转音频">{attempt.words.map((word, index) => <button type="button" key={`${word.w}-${word.startMs}-${index}`} className={`word-button ${word.errorType && word.errorType !== 'None' ? 'has-error' : ''}`} onClick={() => seek(word.startMs)} disabled={!attempt.audioUrl} title={`${formatDuration(word.startMs)}${word.errorType ? ` · ${word.errorType}` : ''}${typeof word.accuracy === 'number' ? ` · 准确度 ${word.accuracy}` : ''}`}>{word.w}{typeof word.accuracy === 'number' && <small>{Math.round(word.accuracy)}</small>}</button>)}</div> : <p className="muted">本次结果未提供词级时间戳。</p>}</section>}
-    <section className="card transcript-edit-card"><div className="section-heading"><div><span className="eyebrow">原始 / 订正转写</span><h2>核对系统识别内容</h2></div><Icon name="edit" /></div>{attempt.rawTranscript ? <details className="raw-transcript"><summary>查看原始转写</summary><p>{attempt.rawTranscript}</p></details> : <p className="muted">服务端未返回原始转写，可手动补充订正文本。</p>}<div className="field"><label htmlFor="revised-transcript">订正后的转写</label><textarea id="revised-transcript" rows={5} value={transcript} onChange={(event) => { setTranscript(event.target.value); setSaved(false); }} placeholder="系统听错时在这里修改；不会重新计算发音分。" /></div><label className="checkbox-label"><input type="checkbox" checked={suspected} onChange={(event) => { setSuspected(event.target.checked); setSaved(false); }} /><span>标记为疑似误判</span></label><p className="form-hint">疑似误判用于人工核查，不会自动删除原始评测证据。</p>{revise.isError && <InlineNotice tone="error">{revise.error instanceof Error ? revise.error.message : '保存失败，请重试。'}</InlineNotice>}{saved && !revise.isPending && <InlineNotice tone="success">转写订正已保存。</InlineNotice>}<button className="button button-primary" type="button" onClick={() => { setSaved(false); revise.mutate(); }} disabled={revise.isPending || !transcript.trim()}>{revise.isPending ? '正在保存…' : '保存订正'}</button></section>
+    <section className="card transcript-card">
+      <div className="section-heading"><div><span className="eyebrow">识别文本核对</span><h2>系统识别内容</h2></div><Badge tone="info">只读</Badge></div>
+      {transcript ? <p className="transcript-text">{transcript}</p> : <p className="muted">服务端未返回识别文本。</p>}
+      <p className="form-hint">{review?.note_zh ?? '本次未包含自动核对结果，展示原始识别文本。'}</p>
+    </section>
   </>;
 }

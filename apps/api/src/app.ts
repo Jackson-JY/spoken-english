@@ -255,6 +255,7 @@ export async function buildApp(options: ApiOptions = {}): Promise<FastifyInstanc
   app.get('/api/handbook', { preHandler: authenticate }, async (request) => ({ items: await store.handbooks(user(request).id) }));
   app.get('/api/stats', { preHandler: authenticate }, async (request) => store.stats(user(request).id));
   app.get('/api/errors', { preHandler: authenticate }, async (request) => ({ items: await store.errors(user(request).id) }));
+  app.get('/api/chunks', { preHandler: authenticate }, async (request) => ({ items: await store.chunks(user(request).id) }));
 
   app.get('/api/audio/:attemptId', { preHandler: authenticate }, async (request, reply) => {
     const { attemptId } = z.object({ attemptId: z.string().uuid() }).parse(request.params);

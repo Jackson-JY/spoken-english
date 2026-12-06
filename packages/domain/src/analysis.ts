@@ -127,6 +127,7 @@ const contentPointSchema = z.object({
 
 const chunkUsageSchema = z.object({
   chunk: z.string().min(1).max(160),
+  meaning_zh: z.string().max(120).optional(),
   level: z.number().int().min(1).max(6).default(1),
   used: z.boolean().default(false),
   note_zh: z.string().max(200).optional(),
@@ -209,6 +210,22 @@ export const pronunciationAnalysisSchema = z.object({
 });
 export type PronunciationAnalysis = z.infer<typeof pronunciationAnalysisSchema>;
 
+export const transcriptCorrectionSchema = z.object({
+  heard: z.string().min(1),
+  corrected: z.string().min(1),
+  reason_zh: z.string().min(1).max(160),
+  applied: z.boolean(),
+});
+export type TranscriptCorrection = z.infer<typeof transcriptCorrectionSchema>;
+
+export const transcriptReviewSchema = z.object({
+  original: z.string(),
+  corrected: z.string(),
+  corrections: z.array(transcriptCorrectionSchema).max(8),
+  note_zh: z.string().max(200),
+});
+export type TranscriptReview = z.infer<typeof transcriptReviewSchema>;
+
 export const dimensionAssessmentSchema = z.object({
   dimension: analysisDimensionSchema,
   focus: z.enum(['primary', 'secondary']),
@@ -234,6 +251,7 @@ export const attemptAnalysisSchema = z.object({
   chunks: z.array(chunkUsageSchema).max(8),
   text_fluency: textFluencySchema,
   pronunciation: pronunciationAnalysisSchema,
+  transcript_review: transcriptReviewSchema.optional(),
   communication: z.array(communicationCheckSchema).max(6),
   technical: z.object({
     notes: z.array(technicalNoteSchema).max(6),
@@ -391,6 +409,163 @@ export function analyzePronunciation(words: readonly WordTimingInput[], transcri
 }
 
 /* ------------------------------------------------------------------ */
+/* Transcript review                                                   */
+/* ------------------------------------------------------------------ */
+
+const CORRECTION_MIN_ACCURACY = 45;
+const REFERENCE_STOPWORDS = new Set([
+  'about', 'after', 'again', 'also', 'because', 'before', 'being', 'between', 'could', 'every',
+  'first', 'from', 'have', 'into', 'just', 'like', 'make', 'many', 'more', 'most', 'much', 'need',
+  'only', 'other', 'over', 'should', 'some', 'such', 'than', 'that', 'their', 'them', 'then', 'there',
+  'these', 'they', 'thing', 'think', 'this', 'those', 'very', 'want', 'well', 'what', 'when', 'where',
+  'which', 'while', 'with', 'would', 'your',
+]);
+
+function normalizeTranscriptToken(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9']/g, '');
+}
+
+function wordAccuracy(words: readonly WordTimingInput[], token: string): number | null {
+  const needle = normalizeTranscriptToken(token);
+  if (!needle) return null;
+  const match = words.find((word) => normalizeTranscriptToken(word.w) === needle);
+  return typeof match?.accuracy === 'number' ? match.accuracy : null;
+}
+
+function phraseAccuracy(words: readonly WordTimingInput[], phrase: string): number | null {
+  const tokens = phrase.split(/\s+/).map(normalizeTranscriptToken).filter(Boolean);
+  let minimum: number | null = null;
+  for (const token of tokens) {
+    const accuracy = wordAccuracy(words, token);
+    if (typeof accuracy !== 'number') continue;
+    minimum = minimum === null ? accuracy : Math.min(minimum, accuracy);
+  }
+  return minimum;
+}
+
+function matchCase(original: string, replacement: string): string {
+  if (original === original.toUpperCase()) return replacement.toUpperCase();
+  if (original.charAt(0) === original.charAt(0).toUpperCase()) {
+    return replacement.charAt(0).toUpperCase() + replacement.slice(1);
+  }
+  return replacement;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function levenshtein(left: string, right: string): number {
+  const matrix = Array.from({ length: left.length + 1 }, () => new Array<number>(right.length + 1).fill(0));
+  for (let row = 0; row <= left.length; row += 1) matrix[row]![0] = row;
+  for (let column = 0; column <= right.length; column += 1) matrix[0]![column] = column;
+  for (let row = 1; row <= left.length; row += 1) {
+    for (let column = 1; column <= right.length; column += 1) {
+      matrix[row]![column] = Math.min(
+        matrix[row - 1]![column]! + 1,
+        matrix[row]![column - 1]! + 1,
+        matrix[row - 1]![column - 1]! + (left[row - 1] === right[column - 1] ? 0 : 1),
+      );
+    }
+  }
+  return matrix[left.length]![right.length]!;
+}
+
+function sameStem(left: string, right: string): boolean {
+  const stem = (value: string) => value.replace(/(ing|ed|es|s)$/i, '');
+  return stem(left) === stem(right);
+}
+
+function referenceVocabulary(referenceAnswer?: string): string[] {
+  if (!referenceAnswer) return [];
+  return dedupe(referenceAnswer.toLowerCase().replace(/[^a-z0-9' ]/g, ' ').split(/\s+/)
+    .filter((token) => token.length >= 5 && !REFERENCE_STOPWORDS.has(token)));
+}
+
+function closestReferenceWord(token: string, vocabulary: readonly string[]): string | undefined {
+  const maxDistance = token.length >= 7 ? 2 : 1;
+  let best: string | undefined;
+  let bestDistance = maxDistance + 1;
+  let tied = false;
+  for (const candidate of vocabulary) {
+    if (candidate === token) return undefined;
+    if (Math.abs(candidate.length - token.length) > maxDistance) continue;
+    if (sameStem(candidate, token)) continue;
+    const distance = levenshtein(token, candidate);
+    if (distance < bestDistance) {
+      best = candidate;
+      bestDistance = distance;
+      tied = false;
+    } else if (distance === bestDistance) {
+      tied = true;
+    }
+  }
+  return best && !tied && bestDistance <= maxDistance ? best : undefined;
+}
+
+/**
+ * 结合题目参考答案与词级发音准确度核对语音识别结果。
+ * 发音准确度过低说明可能确实是发音偏差，保留原文不做“纠正”。
+ */
+export function reviewTranscript(input: {
+  transcript: string;
+  words: readonly WordTimingInput[];
+  referenceAnswer?: string;
+}): TranscriptReview {
+  const original = input.transcript.trim();
+  const corrections: TranscriptCorrection[] = [];
+  if (!original) {
+    return { original, corrected: original, corrections, note_zh: '没有可核对的识别文本。' };
+  }
+  let corrected = original;
+  let applied = 0;
+
+  for (const term of SUSPECTED_TERMS) {
+    const match = corrected.match(term.pattern);
+    const heard = match?.[0];
+    if (!heard || applied >= 3) continue;
+    const accuracy = phraseAccuracy(input.words, heard);
+    if (typeof accuracy === 'number' && accuracy < CORRECTION_MIN_ACCURACY) {
+      corrections.push({ heard, corrected: term.likely, reason_zh: `${term.note} 但该词发音准确度仅 ${Math.round(accuracy)}，为避免误改保留原样。`, applied: false });
+      continue;
+    }
+    corrected = corrected.replace(term.pattern, matchCase(heard, term.likely));
+    corrections.push({ heard, corrected: term.likely, reason_zh: term.note, applied: true });
+    applied += 1;
+  }
+
+  const vocabulary = referenceVocabulary(input.referenceAnswer);
+  if (vocabulary.length > 0 && applied < 3) {
+    const candidates = corrected.match(/[A-Za-z][A-Za-z'-]{3,}/g) ?? [];
+    for (const raw of candidates) {
+      if (applied >= 3) break;
+      const token = normalizeTranscriptToken(raw);
+      if (!token || vocabulary.includes(token)) continue;
+      const likely = closestReferenceWord(token, vocabulary);
+      if (!likely) continue;
+      const pattern = new RegExp(`\\b${escapeRegExp(raw)}\\b`);
+      if (!pattern.test(corrected)) continue;
+      const accuracy = wordAccuracy(input.words, token);
+      if (typeof accuracy === 'number' && accuracy < CORRECTION_MIN_ACCURACY) {
+        corrections.push({ heard: raw, corrected: likely, reason_zh: `参考答案中更可能是 ${likely}，但该词发音准确度仅 ${Math.round(accuracy)}，保留原样。`, applied: false });
+        continue;
+      }
+      corrected = corrected.replace(pattern, matchCase(raw, likely));
+      corrections.push({ heard: raw, corrected: likely, reason_zh: '结合题目与参考答案，原词疑似语音识别错误，已按语境更正。', applied: true });
+      applied += 1;
+    }
+  }
+
+  const skipped = corrections.filter((item) => !item.applied).length;
+  const note = applied > 0
+    ? `已结合题目与参考答案核对识别结果，自动校正 ${applied} 处疑似误听${skipped > 0 ? `，${skipped} 处因发音偏差较大保留原样` : ''}。`
+    : skipped > 0
+      ? `已核对识别结果，${skipped} 处疑似误听因发音偏差较大保留原样。`
+      : '已结合题目与参考答案核对识别结果，未发现需要调整的误听。';
+  return { original, corrected, corrections: corrections.slice(0, 8), note_zh: note.slice(0, 200) };
+}
+
+/* ------------------------------------------------------------------ */
 /* Error fingerprints                                                  */
 /* ------------------------------------------------------------------ */
 
@@ -436,6 +611,7 @@ export interface BuildAnalysisInput {
   questionType: QuestionType;
   round: number;
   transcript: string;
+  referenceAnswer?: string;
   scores: ScoresInput | null;
   words: readonly WordTimingInput[];
   fluency: FluencyInput | null;
@@ -619,6 +795,9 @@ function completionAchieved(type: QuestionType, input: {
 export function buildAttemptAnalysis(input: BuildAnalysisInput): AttemptAnalysis {
   const textFluency = analyzeTextFluency(input.transcript);
   const pronunciation = analyzePronunciation(input.words, input.transcript);
+  const transcriptReview = reviewTranscript({
+    transcript: input.transcript, words: input.words, referenceAnswer: input.referenceAnswer,
+  });
   const history = input.errorHistory ?? {};
   const errors: AnalysisError[] = input.coach.errors.map((error) => {
     const fingerprint = errorFingerprint(error.type, error.correction);
@@ -642,7 +821,7 @@ export function buildAttemptAnalysis(input: BuildAnalysisInput): AttemptAnalysis
       points: coachAnalysis.content_points,
     }
     : null;
-  const chunks = new Map<string, { chunk: string; level: number; used: boolean; note_zh?: string }>();
+  const chunks = new Map<string, { chunk: string; meaning_zh?: string; level: number; used: boolean; note_zh?: string }>();
   for (const chunk of coachAnalysis?.chunks ?? []) {
     chunks.set(chunk.chunk.toLowerCase(), chunk);
   }
@@ -683,6 +862,7 @@ export function buildAttemptAnalysis(input: BuildAnalysisInput): AttemptAnalysis
     chunks: chunkList,
     text_fluency: textFluency,
     pronunciation,
+    transcript_review: transcriptReview,
     communication,
     technical: { notes: technicalNotes, followup_questions: followupQuestions },
     positives: coachAnalysis?.positives ?? [],
@@ -702,6 +882,37 @@ export function buildAttemptAnalysis(input: BuildAnalysisInput): AttemptAnalysis
 /* L1 feedback & L2 round comparison                                   */
 /* ------------------------------------------------------------------ */
 
+/** 用具体证据（词数、错误、发音低分词、亮点）生成中文整体评价，避免空泛的英文套话。 */
+export function composeOverallZh(analysis: AttemptAnalysis): string {
+  const parts: string[] = [analysis.completion.reason_zh];
+  const text = analysis.text_fluency;
+  if (text.word_count > 0) {
+    const facts = [`共 ${text.word_count} 词`, `平均每句 ${text.avg_sentence_words} 词`];
+    if (text.filler_count > 0) facts.push(`填充词 ${text.filler_count} 个`);
+    if (text.repetitions.length > 0) facts.push(`重复 ${text.repetitions.length} 处`);
+    if (text.restarts.length > 0) facts.push(`重启 ${text.restarts.length} 处`);
+    parts.push(`本次回答${facts.join('，')}。`);
+  }
+  if (analysis.positives.length > 0) {
+    parts.push(`值得保留的表达：${analysis.positives.slice(0, 2).join('；')}。`);
+  }
+  const topError = [...analysis.errors]
+    .sort((left, right) => (left.severity === right.severity ? 0 : left.severity === 'p0' ? -1 : 1))[0];
+  if (topError) {
+    parts.push(`最优先修正「${topError.quote}」→「${topError.correction}」：${topError.why_zh}`);
+  } else {
+    const primary = analysis.dimensions.filter((item) => item.focus === 'primary');
+    const nextFocus = primary.find((item) => item.level === 'needs_work') ?? primary.find((item) => item.level === 'on_track');
+    if (nextFocus?.note_zh) parts.push(`下一步重点：${nextFocus.note_zh}`);
+  }
+  if (analysis.pronunciation.available) {
+    const lowWords = analysis.pronunciation.low_score_words.slice(0, 3).map((item) => item.word);
+    if (lowWords.length > 0) parts.push(`发音上可先跟读 ${lowWords.join('、')}。`);
+  }
+  const summary = parts.join('');
+  return summary.length > 300 ? `${summary.slice(0, 298)}…` : summary;
+}
+
 export function buildL1Feedback(input: { ack: string; analysis: AttemptAnalysis }): L1Feedback {
   const { analysis } = input;
   const nextLabel = analysis.next_step === 'next'
@@ -709,7 +920,7 @@ export function buildL1Feedback(input: { ack: string; analysis: AttemptAnalysis 
     : `再练一轮（第 ${Math.min(analysis.completion.round + 1, analysis.completion.max_rounds)}/${analysis.completion.max_rounds} 轮）`;
   return {
     overall_en: input.ack || 'Answer received.',
-    overall_zh: analysis.completion.reason_zh,
+    overall_zh: composeOverallZh(analysis),
     dimensions: analysis.dimensions.slice(0, 4),
     positives: analysis.positives.slice(0, 3),
     key_errors: [...analysis.errors]

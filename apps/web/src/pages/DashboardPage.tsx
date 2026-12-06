@@ -30,7 +30,7 @@ export function DashboardPage() {
 
   if (dashboard.isLoading) return <LoadingState label="正在准备今日训练" />;
   if (dashboard.isError || !dashboard.data) return <ErrorState error={dashboard.error} retry={() => void dashboard.refetch()} />;
-  const { user, quota, today, dueReviews, latestSession, nextDayNo } = dashboard.data;
+  const { user, quota, today, dueReviews, chunks, latestSession, nextDayNo } = dashboard.data;
   const canContinue = latestSession && latestSession.currentQuestion && !['completed', 'complete', 'finished'].includes(latestSession.status);
   const startSession = (mode: TrainingMode, kind: SessionKind = 'training') => {
     if (!start.isPending) start.mutate({ mode, kind });
@@ -55,6 +55,7 @@ export function DashboardPage() {
       <div className="dashboard-grid">
         <section className="card quota-card"><div className="section-heading"><div><span className="eyebrow">本月额度</span><h2>个人与全局用量</h2></div><Icon name="stats" /></div><div className="quota-item"><div><span>个人送评</span><strong>{formatNumber(quota.usedMinutes)} / {formatNumber(quota.monthlyCapMinutes)} 分钟</strong></div><ProgressBar value={clampPercent(quota.usedMinutes, quota.monthlyCapMinutes)} label="个人本月额度使用率" /><small>剩余 {formatNumber(Math.max(0, quota.monthlyCapMinutes - quota.usedMinutes))} 分钟</small></div><div className="quota-item"><div><span>全局送评</span><strong>{formatNumber(quota.globalUsedMinutes)} / {formatNumber(quota.globalCapMinutes)} 分钟</strong></div><ProgressBar value={clampPercent(quota.globalUsedMinutes, quota.globalCapMinutes)} label="全局本月额度使用率" /><small>任一额度用尽后，服务端会停止新的送评。</small></div></section>
         <section className="card review-callout"><div className="section-heading"><div><span className="eyebrow">间隔复习</span><h2>让掌握经得起换场景</h2></div><span className="large-count">{dueReviews}</span></div><p>{dueReviews > 0 ? '已有项目到达复习时间，完成记住或再来反馈。' : '当前没有到期项目，新的错误会按计划进入队列。'}</p><Link className="button button-block" to="/review">查看复习队列<Icon name="arrow" /></Link><Link className="text-link centered-link" to="/errors">打开错误库</Link></section>
+        <section className="card review-callout"><div className="section-heading"><div><span className="eyebrow">核心语块</span><h2>把好表达练成自己的</h2></div><span className="large-count">{chunks?.count ?? 0}</span></div><p>{chunks?.count ? '反馈中值得复用的中英表达已保存，随时可以快速复习。' : '完成一次作答后，反馈里的核心语块会自动积累到这里。'}</p><Link className="button button-block" to="/chunks">复习核心语块<Icon name="arrow" /></Link></section>
       </div>
 
       <section className="training-modes"><div className="section-heading"><div><span className="eyebrow">选择模式</span><h2>今天想练什么？</h2></div></div><div className="mode-grid">{modes.map((item) => <button key={item.mode} className="mode-card" type="button" onClick={() => startSession(item.mode)} disabled={start.isPending}><span className="mode-icon"><Icon name={item.icon} /></span><span><strong>{item.title}</strong><small>{item.description}</small></span><Icon name="arrow" size={18} /><span className="sr-only">{pendingMode === `${item.mode}-training` ? '正在创建' : ''}</span></button>)}</div></section>

@@ -45,12 +45,18 @@ export class TemplateCoach implements CoachProvider {
     const errorDimension = errors[0]?.type === 'tense' || errors[0]?.type === 'structure'
       ? 'grammar' as const
       : errors[0]?.type === 'pronunciation' ? 'pronunciation' as const : 'vocabulary' as const;
+    const chunkMeanings: Record<string, string> = {
+      'I went': '我去了（过去时）',
+      'discuss the issue': '讨论这个问题',
+    };
     const analysis: CoachAnalysis = {
       ...(errors.length
         ? { dimensions: [{ dimension: errorDimension, level: 'needs_work' as const, note_zh: errors[0]!.why_zh }] }
         : { dimensions: [{ dimension: 'grammar' as const, level: 'strong' as const, note_zh: '未发现明显语法错误。' }] }),
       positives: errors.length ? [] : ['表达完整，回应了题目核心。'],
-      chunks: errors.flatMap((error) => error.chunk ? [{ chunk: error.chunk, level: 2, used: false, note_zh: '建议练习的固定表达' }] : []),
+      chunks: errors.flatMap((error) => error.chunk
+        ? [{ chunk: error.chunk, meaning_zh: chunkMeanings[error.chunk] ?? '常用表达，建议在回答中主动使用。', level: 2, used: false, note_zh: '建议练习的固定表达' }]
+        : []),
       ...(request.mode === 'conversation'
         ? { communication_goals: [{ goal: 'Respond to the request', goal_zh: '回应对方请求', achieved: true }] }
         : {}),
@@ -63,9 +69,10 @@ export class TemplateCoach implements CoachProvider {
       fluency_tip_zh: '先用短句把核心观点说完，再补充细节。',
       ...(errors[0]?.why_zh ? { rule_explanation_zh: errors[0].why_zh } : {}),
     };
+    const polished = request.referenceAnswer?.trim() || improved;
     const turn: CoachTurn = {
       ack: errors.length ? 'Your main idea is clear. Improve one precise point in the next answer.' : 'Your answer is clear and responds to the question.',
-      errors: errors.slice(0, 2), improved_answer_en: improved.slice(0, 1000) || 'No transcript was provided.',
+      errors: errors.slice(0, 2), improved_answer_en: polished.slice(0, 1000) || 'No transcript was provided.',
       ...(request.mode === 'conversation' ? { role_reply_en: 'Thank you for explaining that.' } : {}),
       ...(request.mode === 'interview' ? { star_feedback: { missing: /\b(result|outcome|recovered|improved|reduced|increased)\b/i.test(improved) ? [] : ['result'], pending_result: !/\b(result|outcome|recovered|improved|reduced|increased)\b/i.test(improved) } } : {}),
       next_action: errors.length ? 'reanswer_same_question' : 'next_question', mastery: errors.length ? 'shaky' : 'stable',
@@ -135,8 +142,10 @@ function normalizeAnalysis(raw: unknown): CoachAnalysis | undefined {
     .map((item) => (item && typeof item === 'object' ? item as Record<string, unknown> : {}))
     .map((item) => {
       const level = clampNumber(item.level ?? item.mastery_level, 1, 6) ?? 1;
+      const meaning = asText(item.meaning_zh) || asText(item.meaning) || asText(item.translation_zh);
       return {
         chunk: asText(item.chunk) || asText(item.text) || asText(item.expression),
+        ...(meaning ? { meaning_zh: meaning.slice(0, 120) } : {}),
         level,
         used: Boolean(item.used ?? item.actively_used),
         ...(asText(item.note_zh) ? { note_zh: asText(item.note_zh) } : {}),
@@ -208,7 +217,7 @@ function normalizeTurn(input: unknown, request: CoachRequest): unknown {
   return {
     ack: asText(raw.ack) || asText(raw.summary) || '已收到这次回答，下面给出一个优先改进点。',
     errors,
-    improved_answer_en: asText(raw.improved_answer_en) || request.transcript.slice(0, 1000),
+    improved_answer_en: asText(raw.improved_answer_en) || asText(request.referenceAnswer) || request.transcript.slice(0, 1000),
     ...(asText(raw.role_reply_en) ? { role_reply_en: asText(raw.role_reply_en) } : {}),
     ...(asText(raw.followup_question_en) ? { followup_question_en: asText(raw.followup_question_en) } : {}),
     ...(asText(raw.next_question_en) ? { next_question_en: asText(raw.next_question_en) } : {}),
@@ -245,7 +254,7 @@ export class OpenAICompatibleCoach implements CoachProvider {
           body: JSON.stringify({
             model: this.config.model, temperature: 0.2, response_format: { type: 'json_object' },
             messages: [
-              { role: 'system', content: 'You are an English speaking coach. Return one JSON object only. The server controls flow and objectives. Give at most two errors and exactly one next_action. Never invent interview results. Pronunciation evidence must be audio when assessment exists, otherwise unverified. Also fill the analysis object: assess only the dimensions relevant to the question type, mark content points that were covered, list actively used chunks with a 1-6 mastery level, state communication goals, and add technical notes plus likely follow-up interview questions when relevant.' },
+              { role: 'system', content: 'You are an English speaking coach. Return one JSON object only. The server controls flow and objectives. Give at most two errors and exactly one next_action. Never invent interview results. Pronunciation evidence must be audio when assessment exists, otherwise unverified. improved_answer_en must be a complete, fluent, natural model answer in the first person that keeps the user meaning and directly answers the question; do not copy the transcript and do not just patch grammar. Also fill the analysis object: assess only the dimensions relevant to the question type, mark content points that were covered, list 2-4 genuinely reusable chunks with a Chinese translation in meaning_zh, state communication goals, and add technical notes plus likely follow-up interview questions when relevant.' },
               { role: 'user', content: JSON.stringify({
                 mode: request.mode, question_type: request.questionType, objective: request.objective, question: request.promptEn,
                 transcript: request.transcript, transcript_source: request.transcriptSource, has_audio_assessment: request.hasAudioAssessment,
@@ -260,7 +269,7 @@ export class OpenAICompatibleCoach implements CoachProvider {
                     dimensions: '[{dimension:content|grammar|vocabulary|fluency|pronunciation|chunks|communication|technical, level:strong|on_track|needs_work, note_zh}] (only primary/secondary dimensions)',
                     content_points: '[{label_en, label_zh?, covered:boolean}] (for questions with core points)',
                     positives: '[string] (max 3 natural expressions the user actively used)',
-                    chunks: '[{chunk, level:1-6, used:boolean, note_zh?}] (actively used or worth reviewing)',
+                    chunks: '[{chunk, meaning_zh, level:1-6, used:boolean, note_zh?}] (2-4 reusable chunks with Chinese meaning, actively used or worth reviewing)',
                     communication_goals: '[{goal, goal_zh?, achieved:boolean, note_zh?}] (conversation and workplace only)',
                     technical_notes: '[{label_zh, note_zh}] (interview only)',
                     followup_questions: '[string] (interview only, max 4)',

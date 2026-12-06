@@ -448,6 +448,7 @@ export class Store {
       (select count(*)::int from sessions where user_id = $1 and started_at::date = current_date) as sessions`, [userId]);
     const latest = await this.db.one<SessionRow>('select * from sessions where user_id = $1 order by created_at desc limit 1', [userId]);
     const dayRow = await this.db.one<{ next: number }>('select coalesce(max(day_no), 0) + 1 as next from sessions where user_id = $1', [userId]);
+    const chunkCount = await this.db.one<{ count: number }>('select count(*)::int as count from chunk_items where user_id = $1', [userId]);
     return {
       user: toAuthUser(user),
       quota: {
@@ -455,6 +456,7 @@ export class Store {
         globalCapMinutes: settings.global_monthly_cap_minutes, globalUsedMinutes: globalMs / 60000,
       },
       today: today ?? { minutes: 0, sessions: 0 }, dueReviews: (await this.dueReviews(userId)).length,
+      chunks: { count: chunkCount?.count ?? 0 },
       nextDayNo: dayRow?.next ?? 1,
       latestSession: latest ? await this.sessionView(userId, latest.id) : null,
     };
@@ -504,6 +506,7 @@ export class Store {
         questionType,
         round: processing.session.cursor.round,
         transcript,
+        referenceAnswer: processing.question.question_snapshot.referenceAnswer,
         scores: input.scores,
         words: input.words,
         fluency,
@@ -723,7 +726,7 @@ export class Store {
     }
   }
 
-  private async recordChunks(userId: string, attemptId: string, chunks: ReadonlyArray<{ chunk: string; level: number; used: boolean }>): Promise<void> {
+  private async recordChunks(userId: string, attemptId: string, chunks: ReadonlyArray<{ chunk: string; meaning_zh?: string; level: number; used: boolean }>): Promise<void> {
     for (const chunk of chunks) {
       const normalized = chunk.chunk.toLowerCase().replace(/[^a-z0-9' ]/g, ' ').replace(/\s+/g, ' ').trim();
       if (!normalized) continue;
@@ -731,17 +734,27 @@ export class Store {
       const chunkId = existing?.id ?? randomUUID();
       const now = new Date();
       if (!existing) {
-        await this.db.query(`insert into chunk_items(id, user_id, chunk, normalized, level, uses, first_seen, last_seen)
-          values ($1,$2,$3,$4,$5,0,$6,$6)`, [chunkId, userId, chunk.chunk, normalized, chunk.level, now]);
+        await this.db.query(`insert into chunk_items(id, user_id, chunk, normalized, meaning_zh, level, uses, first_seen, last_seen)
+          values ($1,$2,$3,$4,$5,$6,0,$7,$7)`, [chunkId, userId, chunk.chunk, normalized, chunk.meaning_zh ?? null, chunk.level, now]);
       }
       const occurrence = await this.db.query(`insert into chunk_occurrences(id, user_id, chunk_item_id, attempt_id, used, level)
         values ($1,$2,$3,$4,$5,$6) on conflict do nothing returning id`, [
         randomUUID(), userId, chunkId, attemptId, chunk.used, chunk.level,
       ]);
       if (occurrence.length === 0) continue;
-      await this.db.query(`update chunk_items set last_seen = $1, level = greatest(level, $2), uses = uses + $3
-        where id = $4 and user_id = $5`, [now, chunk.level, chunk.used ? 1 : 0, chunkId, userId]);
+      await this.db.query(`update chunk_items set last_seen = $1, level = greatest(level, $2), uses = uses + $3,
+        meaning_zh = coalesce(meaning_zh, $4) where id = $5 and user_id = $6`, [
+        now, chunk.level, chunk.used ? 1 : 0, chunk.meaning_zh ?? null, chunkId, userId,
+      ]);
     }
+  }
+
+  async chunks(userId: string): Promise<Array<{ chunk: string; meaningZh: string | null; level: number; uses: number; firstSeen: string; lastSeen: string }>> {
+    const rows = await this.db.query<{ chunk: string; meaningZh: string | null; level: number; uses: number; firstSeen: Date | string; lastSeen: Date | string }>(
+      `select chunk, meaning_zh as "meaningZh", level, uses, first_seen as "firstSeen", last_seen as "lastSeen"
+       from chunk_items where user_id = $1 order by level desc, uses desc, last_seen desc`, [userId],
+    );
+    return rows.map((row) => ({ ...row, firstSeen: isoDate(row.firstSeen), lastSeen: isoDate(row.lastSeen) }));
   }
 
   private async createHandbook(userId: string, sessionId: string): Promise<void> {

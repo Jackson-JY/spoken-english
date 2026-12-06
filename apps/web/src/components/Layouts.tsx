@@ -38,6 +38,7 @@ export function UserLayout() {
       <header className="user-topbar">
         <Brand />
         <div className="topbar-actions">
+          <NavLink to="/chunks" className="text-link"><Icon name="book" size={18} />核心语块</NavLink>
           <NavLink to="/errors" className="text-link"><Icon name="errors" size={18} />错误库</NavLink>
           <NavLink to="/settings" className="profile-link" aria-label="个人设置"><Icon name="user" size={18} /><span>{user ? displayName(user) : ''}</span></NavLink>
           <button className="icon-button desktop-logout" type="button" onClick={signOut} disabled={loggingOut} aria-label="退出登录"><Icon name="logout" /></button>

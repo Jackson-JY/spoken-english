@@ -9,6 +9,7 @@ import {
   compareRounds,
   completionPolicy,
   dimensionsFor,
+  reviewTranscript,
   type RoundSnapshot,
 } from '../analysis.js';
 
@@ -68,6 +69,43 @@ describe('pronunciation analysis', () => {
     expect(result.available).toBe(true);
     expect(result.low_score_words.map((word) => word.word)).toEqual(['stride', 'separate']);
     expect(result.suspected_words[0]).toMatchObject({ likely: 'separate thread' });
+  });
+});
+
+describe('transcript review', () => {
+  it('corrects likely misheard technical terms when pronunciation is clear', () => {
+    const review = reviewTranscript({
+      transcript: 'We should use a separate stride to avoid blocking.',
+      referenceAnswer: 'We should use a separate thread to avoid blocking.',
+      words: [
+        { w: 'separate', startMs: 0, durMs: 300, accuracy: 82 },
+        { w: 'stride', startMs: 340, durMs: 300, accuracy: 70 },
+      ],
+    });
+    expect(review.corrected).toContain('separate thread');
+    expect(review.corrections.some((item) => item.applied)).toBe(true);
+    expect(review.note_zh).toContain('自动校正');
+  });
+
+  it('keeps the original text when pronunciation deviation is too large', () => {
+    const review = reviewTranscript({
+      transcript: 'We should use a separate stride to avoid blocking.',
+      referenceAnswer: 'We should use a separate thread to avoid blocking.',
+      words: [{ w: 'stride', startMs: 0, durMs: 300, accuracy: 28 }],
+    });
+    expect(review.corrected).toContain('separate stride');
+    expect(review.corrections.every((item) => !item.applied)).toBe(true);
+    expect(review.note_zh).toContain('发音偏差较大');
+  });
+
+  it('uses the reference answer to fix near-miss recognition words', () => {
+    const review = reviewTranscript({
+      transcript: 'We need to check the mesage queue.',
+      referenceAnswer: 'We need to check the message queue.',
+      words: [],
+    });
+    expect(review.corrected).toContain('message queue');
+    expect(review.corrected).not.toContain('mesage');
   });
 });
 
@@ -179,5 +217,38 @@ describe('round comparison and L1 feedback', () => {
     expect(feedback.key_errors.length).toBeLessThanOrEqual(2);
     expect(feedback.next.action).toBe('retry');
     expect(feedback.next.label_zh).toContain('再练一轮');
+  });
+
+  it('writes a specific Chinese overall review instead of reusing the English ack', () => {
+    const analysis = buildAttemptAnalysis({
+      questionType: 'daily_conversation', round: 1,
+      transcript: 'I usually take the subway to work because it is faster than driving in the city.',
+      scores: { overall: 78, accuracy: 80, fluency: 76, completeness: 82 }, words: [], fluency: null,
+      coach: {
+        ...baseCoach,
+        analysis: { positives: ['because it is faster than driving'] },
+      },
+      generatedAt: '2026-02-01T00:00:00.000Z',
+    });
+    const feedback = buildL1Feedback({ ack: 'Good effort.', analysis });
+    expect(feedback.overall_zh).not.toBe('Good effort.');
+    expect(feedback.overall_zh).toContain('词');
+    expect(feedback.overall_zh).toContain('because it is faster than driving');
+  });
+
+  it('keeps bilingual chunk meanings in analysis and L1 feedback', () => {
+    const analysis = buildAttemptAnalysis({
+      questionType: 'workplace_dialogue', round: 1,
+      transcript: 'I will follow up with the vendor tomorrow.',
+      scores: null, words: [], fluency: null,
+      coach: {
+        ...baseCoach,
+        analysis: { chunks: [{ chunk: 'follow up with', meaning_zh: '与……跟进', level: 4, used: true }] },
+      },
+      generatedAt: '2026-02-01T00:00:00.000Z',
+    });
+    const feedback = buildL1Feedback({ ack: 'Good effort.', analysis });
+    expect(analysis.chunks[0]).toMatchObject({ chunk: 'follow up with', meaning_zh: '与……跟进' });
+    expect(feedback.chunks[0]).toMatchObject({ chunk: 'follow up with', meaning_zh: '与……跟进' });
   });
 });
