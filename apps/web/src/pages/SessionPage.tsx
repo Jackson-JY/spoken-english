@@ -11,6 +11,26 @@ import { Icon } from '../components/Icon';
 
 const modeNames = { daily_mix: '今日综合', conversation: '日常对话', interview: '技术面试', shadowing: '发音跟读' };
 const kindNames = { training: '训练', diagnostic: '基线诊断', review: '复习复测' };
+const difficultyLabels: Record<string, string> = { easy: '简单', medium: '中等', hard: '困难' };
+const tagLabelsZh: Record<string, string> = {
+  past_tense: '过去时', future_forms: '将来时', grammar: '语法', fluency: '流利度',
+  comparison: '对比表达', structure: '篇章结构', interaction: '互动沟通',
+  collocation: '词语搭配', question_forms: '提问句式', opinion: '观点表达',
+  technical_expression: '技术表达', word_choice: '用词', vocabulary: '词汇',
+  pronunciation: '发音', completeness: '完整度', chunks: '语块', content: '内容',
+  communication: '沟通',
+};
+const errorKindLabelsZh: Record<string, string> = {
+  tense: '时态', structure: '句子结构', part_of_speech: '词性',
+  collocation: '词语搭配', word_choice: '用词选择', pronunciation: '发音',
+};
+function tagLabelZh(tag: string): string {
+  return tagLabelsZh[tag] ?? errorKindLabelsZh[tag] ?? tag;
+}
+function targetLabelZh(target: string): string {
+  const prefix = target.split(':')[0] ?? '';
+  return errorKindLabelsZh[prefix] ?? tagLabelsZh[prefix] ?? target;
+}
 
 export function SessionPage() {
   const { sessionId = '' } = useParams();
@@ -104,9 +124,9 @@ function QuestionPanel({ session, question, actionPending, onHint, onRetry, onNe
   return (
     <>
       <section className="card question-card">
-        <div className="question-meta"><Badge tone="info">{session.mode.toUpperCase().replace('_', ' ')}</Badge>{question.round === 1 && <Badge>首答不展示提示</Badge>}{question.suggestedSeconds && <Badge tone="info">建议 {question.suggestedSeconds} 秒</Badge>}</div>
+        <div className="question-meta"><Badge tone="info">{modeNames[session.mode] ?? session.mode}</Badge>{question.round > 1 && <Badge tone="warning">第 {question.round} 轮 · 针对上一轮问题</Badge>}{question.round === 1 && <Badge>首答不展示提示</Badge>}{question.suggestedSeconds && <Badge tone="info">建议 {question.suggestedSeconds} 秒</Badge>}</div>
         <h2 className="question-prompt">{question.promptEn}</h2>
-        <div className="objective"><span>本轮目标 · {question.objective.difficulty}</span><p>{question.objective.reason}</p><small>{question.objective.tags.join(' · ')}</small></div>
+        <div className="objective"><span>本轮目标 · {difficultyLabels[question.objective.difficulty] ?? question.objective.difficulty}</span>{question.objective.focus_zh && <p className="focus-line">{question.objective.focus_zh}</p>}<p>{question.objective.reason}</p><small>{question.objective.tags.map(tagLabelZh).join(' · ')}</small></div>
         {question.referenceAnswer && session.mode === 'shadowing' && <details className="reference-answer"><summary>查看参考文本</summary><p>{question.referenceAnswer}</p></details>}
         {question.hint && <InlineNotice tone="info"><strong>提示</strong><p>{question.hint}</p><small>本次作答会标记为使用提示。</small></InlineNotice>}
       </section>

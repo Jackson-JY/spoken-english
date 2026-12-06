@@ -29,6 +29,8 @@ export const objectiveSchema = z.object({
   tags: z.array(z.string().min(1)).min(1),
   reason: z.string().min(1),
   difficulty: z.enum(['easy', 'medium', 'hard']),
+  /** 中文：本题重点考察什么，展示给用户。 */
+  focus_zh: z.string().max(200).optional(),
 });
 export type Objective = z.infer<typeof objectiveSchema>;
 

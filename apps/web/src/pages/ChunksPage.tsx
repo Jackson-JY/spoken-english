@@ -5,6 +5,10 @@ import { api } from '../lib/api';
 import { Badge, EmptyState, ErrorState, LoadingState, PageHeader } from '../components/Ui';
 import { Icon } from '../components/Icon';
 
+const CHUNK_LEVEL_LABELS: Record<number, string> = {
+  1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2', 5: 'C1', 6: 'C2',
+};
+
 export function ChunksPage() {
   const chunksQuery = useQuery({ queryKey: ['chunks'], queryFn: api.chunks });
   const items = chunksQuery.data?.items ?? [];
@@ -27,7 +31,7 @@ export function ChunksPage() {
         ? <EmptyState title="还没有积累语块" description="完成一轮口语作答后，反馈中的核心语块会自动保存到这里。" action={<Link className="button button-primary" to="/">开始今日训练</Link>} />
         : <>
           <section className="card chunk-review-card">
-            <div className="section-heading"><div><span className="eyebrow">快速复习</span><h2>{index + 1} / {items.length}</h2></div><Badge tone="info">第 {current.level} 级</Badge></div>
+            <div className="section-heading"><div><span className="eyebrow">快速复习</span><h2>{index + 1} / {items.length}</h2></div><Badge tone="info">第 {current.level} 级 · {CHUNK_LEVEL_LABELS[current.level] ?? '—'}</Badge></div>
             <p className="chunk-review-en">{current.chunk}</p>
             {revealed
               ? <p className="chunk-review-zh">{current.meaningZh ?? '暂无中文释义'}</p>
@@ -39,7 +43,7 @@ export function ChunksPage() {
           </section>
           <section className="card">
             <div className="section-heading"><div><span className="eyebrow">全部语块</span><h2>按掌握等级排序</h2></div><Badge>{items.length} 条</Badge></div>
-            <div className="chunk-list">{items.map((item) => <div key={`${item.chunk}-${item.firstSeen}`} className="chunk-item"><div className="chunk-pair"><span className="chunk-en">{item.chunk}</span><span className="chunk-zh">{item.meaningZh ?? '暂无中文释义'}</span></div><div className="chunk-meta"><Badge tone={item.level >= 4 ? 'success' : item.level >= 3 ? 'info' : 'neutral'}>第 {item.level} 级</Badge><small>主动使用 {item.uses} 次</small></div></div>)}</div>
+            <div className="chunk-list">{items.map((item) => <div key={`${item.chunk}-${item.firstSeen}`} className="chunk-item"><div className="chunk-pair"><span className="chunk-en">{item.chunk}</span><span className="chunk-zh">{item.meaningZh ?? '暂无中文释义'}</span></div><div className="chunk-meta"><Badge tone={item.level >= 4 ? 'success' : item.level >= 3 ? 'info' : 'neutral'}>第 {item.level} 级 · {CHUNK_LEVEL_LABELS[item.level] ?? '—'}</Badge><small>主动使用 {item.uses} 次</small></div></div>)}</div>
           </section>
         </>}
     </div>

@@ -105,6 +105,19 @@ export function classifyQuestionType(input: {
   }
   if (target.startsWith('fluency:')) return 'fluency_drill';
   if (input.origin === 'retest' || tags.has('chunk') || tags.has('collocation')) return 'chunk_retest';
+  // 针对薄弱点生成的题：用错误类型前缀推断题型，确保拿到多轮上限（warmup 只有 1 轮）。
+  if (input.origin === 'generated' || input.origin === 'retest') {
+    const kindPrefix = target.split(':')[0];
+    switch (kindPrefix) {
+      case 'tense': case 'structure': case 'part_of_speech':
+      case 'collocation': case 'word_choice':
+        return 'grammar_drill';
+      case 'pronunciation':
+        return 'fluency_drill';
+      default:
+        break;
+    }
+  }
   return 'warmup';
 }
 
@@ -798,10 +811,11 @@ function completionAchieved(type: QuestionType, input: {
   chunks: Array<z.infer<typeof chunkUsageSchema>>;
   communication: Array<z.infer<typeof communicationCheckSchema>>;
 }): boolean {
+  if (type === 'warmup') return input.wordCount > 0;
+  // 只要教练标出了需要改正的错误，就判定本轮未完成，触发再练一轮（warmup 为单轮题型除外）。
+  if (input.errors.length > 0) return false;
   const levelOf = (dimension: AnalysisDimension) => input.dimensions.find((item) => item.dimension === dimension)?.level ?? 'not_assessed';
   switch (type) {
-    case 'warmup':
-      return input.wordCount > 0;
     case 'chunk_retest': {
       const used = input.chunks.filter((chunk) => chunk.used);
       if (used.length === 0) return input.errors.length === 0;

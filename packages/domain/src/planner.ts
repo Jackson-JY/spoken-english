@@ -68,6 +68,30 @@ function stableHash(value: string): number {
   return hash >>> 0;
 }
 
+/** 教练错误类型 → 中文标签、用于匹配题库的相关标签。 */
+const ERROR_KIND_META: Record<string, { zh: string; tags: readonly string[] }> = {
+  tense: { zh: '时态', tags: ['past_tense', 'future_forms', 'grammar'] },
+  structure: { zh: '句子结构', tags: ['structure', 'grammar'] },
+  part_of_speech: { zh: '词性', tags: ['grammar'] },
+  collocation: { zh: '词语搭配', tags: ['collocation', 'vocabulary'] },
+  word_choice: { zh: '用词选择', tags: ['word_choice', 'vocabulary'] },
+  pronunciation: { zh: '发音', tags: ['pronunciation', 'completeness'] },
+};
+
+/** 标签 → 中文展示名，用于题面「重点考察」和标签行。 */
+export const TAG_LABELS_ZH: Record<string, string> = {
+  past_tense: '过去时', future_forms: '将来时', grammar: '语法', fluency: '流利度',
+  comparison: '对比表达', structure: '篇章结构', interaction: '互动沟通',
+  collocation: '词语搭配', question_forms: '提问句式', opinion: '观点表达',
+  technical_expression: '技术表达', word_choice: '用词', vocabulary: '词汇',
+  pronunciation: '发音', completeness: '完整度', chunks: '语块', content: '内容',
+  communication: '沟通',
+};
+
+export function tagLabelZh(tag: string): string {
+  return TAG_LABELS_ZH[tag] ?? tag;
+}
+
 export function planNextQuestion(input: PlannerInput): PlannedQuestion {
   const covered = new Set(input.coveredTags ?? []);
   const due = new Set(input.dueTargets ?? []);
@@ -78,24 +102,38 @@ export function planNextQuestion(input: PlannerInput): PlannedQuestion {
     return priority(b) - priority(a) || b.lastSeenAt.localeCompare(a.lastSeenAt) || a.target.localeCompare(b.target);
   });
   const selectedError = rankedErrors.find((error) => error.mastery === 'shaky' || due.has(error.target));
+  const errorMeta = selectedError ? ERROR_KIND_META[selectedError.kind] : undefined;
   const pool = pools[input.mode];
-  const candidates = pool.map((question, index) => ({ question, index })).filter(({ question }) =>
-    !question.objective.tags.every((tag) => covered.has(tag)),
-  );
-  const available = candidates.length > 0 ? candidates : pool.map((question, index) => ({ question, index }));
+  const all = pool.map((question, index) => ({ question, index }));
+  // 先排除已覆盖标签的题；若有薄弱点，再优先选择标签相关的题，做到针对性出题。
+  let candidates = all.filter(({ question }) => !question.objective.tags.every((tag) => covered.has(tag)));
+  if (errorMeta) {
+    const matched = candidates.filter(({ question }) => question.objective.tags.some((tag) => errorMeta.tags.includes(tag)));
+    if (matched.length > 0) candidates = matched;
+  }
+  const available = candidates.length > 0 ? candidates : all;
   const selectedIndex = stableHash(`${input.seed ?? 'spoken'}:${input.sequence}`) % available.length;
   const selected = available[selectedIndex]!.question;
   const target = selectedError?.target ?? selected.objective.target;
-  const tags = selectedError ? [selectedError.kind, ...selected.objective.tags].filter((tag, index, all) => all.indexOf(tag) === index) : selected.objective.tags;
+  const extraTags = errorMeta ? [selectedError!.kind, ...errorMeta.tags] : [];
+  const tags = [...extraTags, ...selected.objective.tags].filter((tag, index, all) => all.indexOf(tag) === index);
+  const focusTags = (errorMeta ? errorMeta.tags : selected.objective.tags)
+    .filter((tag, index, all) => all.indexOf(tag) === index).slice(0, 2);
+  const focusLabels = focusTags.map(tagLabelZh).join('、');
+  const reason = selectedError
+    ? `针对你的薄弱项「${errorMeta?.zh ?? selectedError.kind}」出题：${selectedError.communicationBlocking ? '该问题会影响沟通，需优先解决。' : '近期仍不稳定，换个场景巩固。'}`
+    : `本轮聚焦${focusLabels}。`;
+  const focus_zh = selectedError
+    ? `重点考察：${errorMeta?.zh ?? selectedError.kind}（已出现 ${selectedError.occurrences} 次，仍需加强）`
+    : `重点考察：${focusLabels}`;
   return {
     ...selected,
     objective: {
       ...selected.objective,
       target,
       tags,
-      reason: selectedError
-        ? `Prioritize ${target}: ${selectedError.communicationBlocking ? 'communication blocking' : 'shaky or due for retest'}`
-        : selected.objective.reason,
+      reason,
+      focus_zh,
       difficulty: selectedError && !selectedError.communicationBlocking ? 'hard' : selected.objective.difficulty,
     },
     origin: selectedError ? (due.has(selectedError.target) ? 'retest' : 'generated') : 'seed',

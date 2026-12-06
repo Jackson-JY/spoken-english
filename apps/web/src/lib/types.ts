@@ -38,6 +38,7 @@ export interface Objective {
   tags: string[];
   reason: string;
   difficulty: 'easy' | 'medium' | 'hard';
+  focus_zh?: string;
 }
 
 export interface SessionQuestion {
