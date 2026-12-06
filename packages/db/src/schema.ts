@@ -12,6 +12,7 @@ export const users = pgTable('users', {
   monthlyCapMinutes: integer('monthly_cap_minutes').notNull().default(60),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+  passwordChangedAt: timestamp('password_changed_at', { withTimezone: true }),
 });
 
 export const authSessions = pgTable('auth_sessions', {
@@ -34,7 +35,9 @@ export const sessions = pgTable('sessions', {
   mode: text('mode', { enum: ['daily_mix', 'conversation', 'interview', 'shadowing'] }).notNull(),
   kind: text('kind', { enum: ['training', 'diagnostic', 'review'] }).notNull().default('training'),
   status: text('status', { enum: ['active', 'paused', 'completed'] }).notNull().default('active'),
-  cursor: jsonb('cursor').$type<Record<string, unknown>>().notNull(), total: integer('total').notNull().default(6),
+  cursor: jsonb('cursor').$type<Record<string, unknown>>().notNull(), total: integer('total').notNull().default(8),
+  dayNo: integer('day_no').notNull().default(0), plannedMinutes: integer('planned_minutes').notNull().default(30),
+  introSummary: text('intro_summary'), summary: jsonb('summary').$type<Record<string, unknown>>(),
   assessor: text('assessor').notNull(), coach: text('coach').notNull(),
   startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(), endedAt: timestamp('ended_at', { withTimezone: true }),
   activeSeconds: integer('active_seconds').notNull().default(0), createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

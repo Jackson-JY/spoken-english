@@ -23,27 +23,36 @@ export interface PlannedQuestion extends QuestionSnapshot {
   origin: 'generated' | 'retest' | 'seed';
 }
 
+const dailyPool: Array<Omit<PlannedQuestion, 'origin'>> = [
+  { key: 'daily:past', promptEn: 'Describe a small problem you solved yesterday and explain the steps you took.', objective: objective('grammar:past_tense', ['past_tense'], 'medium') },
+  { key: 'daily:preference', promptEn: 'Compare two ways of organizing your workday and explain which one suits you better.', objective: objective('fluency:comparison', ['fluency', 'comparison'], 'medium') },
+  { key: 'daily:plan', promptEn: 'Explain a plan for learning a new skill, including one obstacle and how you will handle it.', objective: objective('structure:plan', ['structure', 'future_forms'], 'medium') },
+];
+
+const conversationPool: Array<Omit<PlannedQuestion, 'origin'>> = [
+  { key: 'conversation:delay', promptEn: 'Your delivery is late. Contact the shop, explain the problem, and agree on a practical solution.', objective: objective('interaction:service_problem', ['interaction', 'collocation'], 'easy') },
+  { key: 'conversation:plans', promptEn: 'A friend wants to change your weekend plans. Ask one clarifying question and suggest an alternative.', objective: objective('interaction:clarification', ['interaction', 'question_forms'], 'easy') },
+  { key: 'conversation:opinion', promptEn: 'Discuss whether remote work improves communication. Give one example from your experience.', objective: objective('fluency:opinion', ['fluency', 'opinion'], 'hard') },
+];
+
+const interviewPool: Array<Omit<PlannedQuestion, 'origin'>> = [
+  { key: 'interview:incident', promptEn: 'Describe a production issue you investigated. Focus on your diagnosis, rollback decision, and verification.', objective: objective('structure:incident_star', ['structure', 'technical_expression'], 'medium') },
+  { key: 'interview:tradeoff', promptEn: 'Describe a technical trade-off you made and explain how you evaluated the alternatives.', objective: objective('structure:tradeoff', ['structure', 'word_choice', 'technical_expression'], 'medium') },
+  { key: 'interview:conflict', promptEn: 'Tell me about a disagreement with a teammate. Explain how you reached a decision without inventing a result.', objective: objective('interaction:conflict', ['interaction', 'structure'], 'hard') },
+];
+
+const shadowingPool: Array<Omit<PlannedQuestion, 'origin'>> = [
+  { key: 'shadowing:receipt', promptEn: 'Repeat: Please keep the receipt until the refund has been completed.', referenceAnswer: 'Please keep the receipt until the refund has been completed.', objective: objective('pronunciation:receipt_refund', ['pronunciation', 'completeness'], 'easy') },
+  { key: 'shadowing:redis', promptEn: 'Repeat: We used Redis to reduce latency, but Kafka preserved the event stream.', referenceAnswer: 'We used Redis to reduce latency, but Kafka preserved the event stream.', objective: objective('pronunciation:technical_terms', ['pronunciation', 'technical_expression'], 'medium') },
+  { key: 'shadowing:rollback', promptEn: 'Repeat: After the rollback, we verified that the service had recovered.', referenceAnswer: 'After the rollback, we verified that the service had recovered.', objective: objective('fluency:thought_groups', ['fluency', 'pronunciation'], 'medium') },
+];
+
 const pools: Record<SessionMode, Array<Omit<PlannedQuestion, 'origin'>>> = {
-  daily_mix: [
-    { key: 'daily:past', promptEn: 'Describe a small problem you solved yesterday and explain the steps you took.', objective: objective('grammar:past_tense', ['past_tense'], 'medium') },
-    { key: 'daily:preference', promptEn: 'Compare two ways of organizing your workday and explain which one suits you better.', objective: objective('fluency:comparison', ['fluency', 'comparison'], 'medium') },
-    { key: 'daily:plan', promptEn: 'Explain a plan for learning a new skill, including one obstacle and how you will handle it.', objective: objective('structure:plan', ['structure', 'future_forms'], 'medium') },
-  ],
-  conversation: [
-    { key: 'conversation:delay', promptEn: 'Your delivery is late. Contact the shop, explain the problem, and agree on a practical solution.', objective: objective('interaction:service_problem', ['interaction', 'collocation'], 'easy') },
-    { key: 'conversation:plans', promptEn: 'A friend wants to change your weekend plans. Ask one clarifying question and suggest an alternative.', objective: objective('interaction:clarification', ['interaction', 'question_forms'], 'easy') },
-    { key: 'conversation:opinion', promptEn: 'Discuss whether remote work improves communication. Give one example from your experience.', objective: objective('fluency:opinion', ['fluency', 'opinion'], 'hard') },
-  ],
-  interview: [
-    { key: 'interview:incident', promptEn: 'Describe a production issue you investigated. Focus on your diagnosis, rollback decision, and verification.', objective: objective('structure:incident_star', ['structure', 'technical_expression'], 'medium') },
-    { key: 'interview:tradeoff', promptEn: 'Describe a technical trade-off you made and explain how you evaluated the alternatives.', objective: objective('structure:tradeoff', ['structure', 'word_choice'], 'medium') },
-    { key: 'interview:conflict', promptEn: 'Tell me about a disagreement with a teammate. Explain how you reached a decision without inventing a result.', objective: objective('interaction:conflict', ['interaction', 'structure'], 'hard') },
-  ],
-  shadowing: [
-    { key: 'shadowing:receipt', promptEn: 'Repeat: Please keep the receipt until the refund has been completed.', referenceAnswer: 'Please keep the receipt until the refund has been completed.', objective: objective('pronunciation:receipt_refund', ['pronunciation', 'completeness'], 'easy') },
-    { key: 'shadowing:redis', promptEn: 'Repeat: We used Redis to reduce latency, but Kafka preserved the event stream.', referenceAnswer: 'We used Redis to reduce latency, but Kafka preserved the event stream.', objective: objective('pronunciation:technical_terms', ['pronunciation', 'technical_expression'], 'medium') },
-    { key: 'shadowing:rollback', promptEn: 'Repeat: After the rollback, we verified that the service had recovered.', referenceAnswer: 'After the rollback, we verified that the service had recovered.', objective: objective('fluency:thought_groups', ['fluency', 'pronunciation'], 'medium') },
-  ],
+  // 默认训练在一场中混合日常、职场沟通与技术面试题型。
+  daily_mix: [...dailyPool, ...conversationPool, ...interviewPool],
+  conversation: conversationPool,
+  interview: interviewPool,
+  shadowing: shadowingPool,
 };
 
 function objective(target: string, tags: string[], difficulty: Objective['difficulty'], reason = 'Deterministic target selected by the planner'): Objective {

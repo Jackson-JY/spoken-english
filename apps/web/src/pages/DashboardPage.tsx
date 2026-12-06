@@ -17,9 +17,12 @@ const modes: Array<{ mode: TrainingMode; title: string; description: string; ico
 export function DashboardPage() {
   const navigate = useNavigate();
   const [pendingMode, setPendingMode] = useState<string | null>(null);
+  const [questionCount, setQuestionCount] = useState(8);
+  const [plannedMinutes, setPlannedMinutes] = useState(30);
   const dashboard = useQuery({ queryKey: ['dashboard'], queryFn: api.dashboard });
   const start = useMutation({
-    mutationFn: ({ mode, kind }: { mode: TrainingMode; kind: SessionKind }) => api.sessions.create(mode, kind),
+    mutationFn: ({ mode, kind }: { mode: TrainingMode; kind: SessionKind }) =>
+      api.sessions.create({ mode, kind, ...(kind === 'training' ? { total: questionCount, plannedMinutes } : {}) }),
     onMutate: ({ mode, kind }) => setPendingMode(`${mode}-${kind}`),
     onSuccess: ({ session }) => navigate(`/sessions/${session.id}`),
     onSettled: () => setPendingMode(null),
@@ -27,7 +30,7 @@ export function DashboardPage() {
 
   if (dashboard.isLoading) return <LoadingState label="正在准备今日训练" />;
   if (dashboard.isError || !dashboard.data) return <ErrorState error={dashboard.error} retry={() => void dashboard.refetch()} />;
-  const { user, quota, today, dueReviews, latestSession } = dashboard.data;
+  const { user, quota, today, dueReviews, latestSession, nextDayNo } = dashboard.data;
   const canContinue = latestSession && latestSession.currentQuestion && !['completed', 'complete', 'finished'].includes(latestSession.status);
   const startSession = (mode: TrainingMode, kind: SessionKind = 'training') => {
     if (!start.isPending) start.mutate({ mode, kind });
@@ -35,13 +38,18 @@ export function DashboardPage() {
 
   return (
     <div className="page dashboard-page">
-      <div className="dashboard-greeting"><div><span className="eyebrow">{new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())}</span><h1>你好，{displayName(user)}</h1><p>今天也从一次真实表达开始。</p></div><Badge tone="success">今日 {today.sessions} 次训练</Badge></div>
+      <div className="dashboard-greeting"><div><span className="eyebrow">{new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())}</span><h1>你好，{displayName(user)}</h1><p>今天也从一次真实表达开始。</p></div><Badge tone="success">Day {nextDayNo ?? 1}</Badge></div>
       {start.isError && <InlineNotice tone="error">{start.error instanceof Error ? start.error.message : '无法创建训练，请重试。'}</InlineNotice>}
 
       <section className="hero-card">
         <div className="hero-top"><div><span className="eyebrow">TODAY · 今日进度</span><h2>{today.minutes > 0 ? `已专注 ${today.minutes} 分钟` : '开启今天第一段练习'}</h2><p>一次一题，首答不看提示，每题最多三轮。</p></div><span className="hero-symbol"><Icon name="mic" size={28} /></span></div>
         <div className="hero-metrics"><span><strong>{today.minutes}</strong> 分钟</span><span><strong>{today.sessions}</strong> 个会话</span><span><strong>{dueReviews}</strong> 项复习到期</span></div>
-        {canContinue ? <Link className="button hero-button" to={`/sessions/${latestSession.id}`}>继续上次训练<Icon name="arrow" /></Link> : <button className="button hero-button" type="button" onClick={() => startSession('daily_mix')} disabled={start.isPending}>{pendingMode === 'daily_mix-training' ? '正在创建…' : '开始今日训练'}<Icon name="arrow" /></button>}
+        <div className="plan-config">
+          <label>题量<select value={questionCount} onChange={(event) => setQuestionCount(Number(event.target.value))} aria-label="本次训练题量">{[4, 6, 8, 12].map((count) => <option key={count} value={count}>{count} 题</option>)}</select></label>
+          <label>时长<select value={plannedMinutes} onChange={(event) => setPlannedMinutes(Number(event.target.value))} aria-label="计划训练时长">{[15, 30, 45, 60].map((minutes) => <option key={minutes} value={minutes}>{minutes} 分钟</option>)}</select></label>
+          <small>默认混合日常、职场与技术面试题型</small>
+        </div>
+        {canContinue ? <Link className="button hero-button" to={`/sessions/${latestSession.id}`}>继续 Day {latestSession.dayNo || '—'} 未完成训练<Icon name="arrow" /></Link> : <button className="button hero-button" type="button" onClick={() => startSession('daily_mix')} disabled={start.isPending}>{pendingMode === 'daily_mix-training' ? '正在创建…' : `开始 Day ${nextDayNo ?? 1} 训练`}<Icon name="arrow" /></button>}
       </section>
 
       <div className="dashboard-grid">

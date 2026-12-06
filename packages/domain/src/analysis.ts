@@ -98,8 +98,8 @@ export function classifyQuestionType(input: {
   const target = input.objective.target;
   if (input.mode === 'shadowing') return 'warmup';
   if (tags.has('grammar') || target.startsWith('grammar:')) return 'grammar_drill';
-  if (input.mode === 'interview') return 'technical_interview';
-  if (input.mode === 'conversation') {
+  if (input.mode === 'interview' || tags.has('technical_expression')) return 'technical_interview';
+  if (input.mode === 'conversation' || tags.has('interaction') || target.startsWith('interaction:')) {
     if (tags.has('interaction') || target.startsWith('interaction:')) return 'workplace_dialogue';
     return 'daily_conversation';
   }
@@ -732,6 +732,21 @@ export function buildL1Feedback(input: { ack: string; analysis: AttemptAnalysis 
 export function targetSecondsForRound(type: QuestionType, attemptNo: number): number | null {
   if (type !== 'fluency_drill' && type !== 'technical_interview') return null;
   return [60, 45, 30][attemptNo - 1] ?? null;
+}
+
+/** 每题每一轮的建议作答时长；流利度与技术题按 60–45–30 压缩。 */
+export function suggestedSecondsForRound(type: QuestionType, round: number): number | null {
+  if (!Number.isInteger(round) || round < 1) return null;
+  const table: Record<QuestionType, number[]> = {
+    fluency_drill: [60, 45, 30],
+    technical_interview: [60, 45, 30],
+    workplace_dialogue: [90, 60, 45],
+    grammar_drill: [90, 60, 45],
+    daily_conversation: [60, 45],
+    chunk_retest: [45, 35],
+    warmup: [45],
+  };
+  return table[type][round - 1] ?? null;
 }
 
 export interface RoundSnapshot {

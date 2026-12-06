@@ -10,7 +10,7 @@ describe.skipIf(!databaseUrl)('postgres jsonb parameters', () => {
     const store = new Store(database);
     try {
       const demo = (await store.userByUsername('demo'))!;
-      const session = await store.createSession(demo.id, 'conversation', 'training', 'mock', 'template');
+      const session = await store.createSession(demo.id, { mode: 'conversation', kind: 'training' }, 'mock', 'template');
       expect(session.currentQuestion).not.toBeNull();
       expect(session.currentQuestion!.promptEn.length).toBeGreaterThan(10);
 

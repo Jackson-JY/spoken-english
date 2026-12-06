@@ -5,11 +5,11 @@ import {
   getBaselineQuestion, planNextQuestion, questionSnapshotSchema, targetSecondsForRound,
   REVIEW_INTERVALS_DAYS,
   type AnswerType, type AttemptView, type AuthUser, type CoachError, type CoachOutput,
-  type FluencyMetrics, type Objective, type PlannedQuestion, type QuestionSnapshot, type Scores, type SessionCursor,
-  type SessionKind, type SessionMode, type SessionView, type WordTiming,
+  type FluencyMetrics, type Objective, type PlannedQuestion, type QuestionSnapshot, type Scores, type SessionActionType, type SessionCursor,
+  type SessionKind, type SessionMode, type SessionView, type TrainingSummary, type WordTiming,
 } from '@spoken/domain';
 import type { SpokenDatabase } from './context.js';
-import { hashSessionToken } from './password.js';
+import { hashPassword, hashSessionToken, verifyPassword } from './password.js';
 import {
   isoDate, toAttemptView, toAuthUser, toSessionView,
   type AttemptRow, type SessionBundle, type SessionQuestionRow, type SessionRow, type UserRow,
@@ -66,21 +66,48 @@ export class Store {
     if (token) await this.db.query('delete from auth_sessions where token_hash = $1', [hashSessionToken(token)]);
   }
 
+  async deleteOtherAuthSessions(userId: string, keepToken: string | undefined): Promise<void> {
+    if (keepToken) {
+      await this.db.query('delete from auth_sessions where user_id = $1 and token_hash <> $2', [userId, hashSessionToken(keepToken)]);
+    } else {
+      await this.db.query('delete from auth_sessions where user_id = $1', [userId]);
+    }
+  }
+
+  async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<void> {
+    const row = await this.db.one<Pick<UserRow, 'password_hash'>>('select password_hash from users where id = $1', [userId]);
+    if (!row || !await verifyPassword(currentPassword, row.password_hash)) {
+      throw new StoreError('Current password is incorrect', 'INVALID_CREDENTIALS');
+    }
+    const passwordHash = await hashPassword(newPassword);
+    await this.db.query('update users set password_hash = $1, password_changed_at = now() where id = $2', [passwordHash, userId]);
+  }
+
   async settings(): Promise<{ id: number; global_monthly_cap_minutes: number; retention_days: number; prosody_enabled: boolean }> {
     const row = await this.db.one<{ id: number; global_monthly_cap_minutes: number; retention_days: number; prosody_enabled: boolean }>('select * from settings where id = 1');
     if (!row) throw new Error('Settings row is missing');
     return row;
   }
 
-  async createSession(userId: string, mode: SessionMode, kind: SessionKind, assessor: string, coach: string): Promise<SessionView> {
+  async createSession(
+    userId: string, input: { mode: SessionMode; kind?: SessionKind; dayNo?: number; total?: number; plannedMinutes?: number; introSummary?: string },
+    assessor: string, coach: string,
+  ): Promise<SessionView> {
     const sessionId = randomUUID();
+    const kind = input.kind ?? 'training';
+    const total = kind === 'diagnostic' ? 6 : input.total ?? 8;
+    const plannedMinutes = kind === 'diagnostic' ? 10 : input.plannedMinutes ?? 30;
     await this.db.transaction(async (transaction) => {
       const store = new Store(transaction);
-      const planned = await store.planQuestion(userId, mode, kind, 1, [], randomUUID());
+      const dayRow = await transaction.one<{ next: number }>('select coalesce(max(day_no), 0) + 1 as next from sessions where user_id = $1', [userId]);
+      const dayNo = kind === 'diagnostic' ? 0 : input.dayNo ?? dayRow?.next ?? 1;
+      const planned = await store.planQuestion(userId, input.mode, kind, 1, [], randomUUID());
       const questionId = randomUUID();
       const cursor: SessionCursor = { sessionQuestionId: questionId, round: 1, pendingAction: 'answer', shownHint: false };
-      await transaction.query(`insert into sessions(id, user_id, mode, kind, status, cursor, total, assessor, coach)
-        values ($1, $2, $3, $4, 'active', $5::jsonb, $6, $7, $8)`, [sessionId, userId, mode, kind, cursor, kind === 'diagnostic' ? 6 : 6, assessor, coach]);
+      await transaction.query(`insert into sessions(id, user_id, mode, kind, status, cursor, total, day_no, planned_minutes, intro_summary, assessor, coach)
+        values ($1, $2, $3, $4, 'active', $5::jsonb, $6, $7, $8, $9, $10, $11)`, [
+        sessionId, userId, input.mode, kind, cursor, total, dayNo, plannedMinutes, input.introSummary ?? null, assessor, coach,
+      ]);
       await store.insertSessionQuestion(userId, sessionId, questionId, 1, planned);
     });
     const bundle = await this.sessionBundle(userId, sessionId);
@@ -160,7 +187,7 @@ export class Store {
     return this.attemptView(userId, attemptId);
   }
 
-  async performSessionAction(userId: string, sessionId: string, action: 'hint' | 'retry' | 'next'): Promise<SessionView | undefined> {
+  async performSessionAction(userId: string, sessionId: string, action: SessionActionType): Promise<SessionView | undefined> {
     const found = await this.db.transaction(async (transaction) => {
       const store = new Store(transaction);
       const session = await transaction.one<SessionRow>('select * from sessions where id = $1 and user_id = $2 for update', [sessionId, userId]);
@@ -173,20 +200,19 @@ export class Store {
       const decision = applySessionAction({ kind: session.kind, action, cursor: session.cursor, attempts: toStateAttempts(attempts), isLastQuestion: question.seq >= session.total });
       if (action === 'next') {
         await transaction.query('update session_questions set status = \'done\' where id = $1 and user_id = $2', [question.id, userId]);
-        if (decision.complete) {
-          await transaction.query(`update sessions set status = 'completed', ended_at = now(), cursor = $1::jsonb,
-            active_seconds = (select coalesce(sum(audio_ms), 0) / 1000 from attempts where session_id = $2 and user_id = $3)
-            where id = $2 and user_id = $3`, [decision.cursor, sessionId, userId]);
-          await store.createHandbook(userId, sessionId);
-        } else {
-          const nextSeq = question.seq + 1;
-          const coveredTags = questions.flatMap((item) => item.objective.tags);
-          const planned = await store.planQuestion(userId, session.mode, session.kind, nextSeq, coveredTags, sessionId);
-          const nextId = randomUUID();
-          await store.insertSessionQuestion(userId, sessionId, nextId, nextSeq, planned, attempts.at(-1)?.id ?? null);
-          const cursor: SessionCursor = { sessionQuestionId: nextId, round: 1, pendingAction: 'answer', shownHint: false };
-          await transaction.query('update sessions set cursor = $1::jsonb where id = $2 and user_id = $3', [cursor, sessionId, userId]);
-        }
+      } else if (decision.skipped) {
+        await transaction.query('update session_questions set status = \'parked\' where id = $1 and user_id = $2', [question.id, userId]);
+      }
+      if (decision.complete) {
+        await store.completeSession(session, decision.cursor);
+      } else if (decision.advance) {
+        const nextSeq = question.seq + 1;
+        const coveredTags = questions.flatMap((item) => item.objective.tags);
+        const planned = await store.planQuestion(userId, session.mode, session.kind, nextSeq, coveredTags, sessionId);
+        const nextId = randomUUID();
+        await store.insertSessionQuestion(userId, sessionId, nextId, nextSeq, planned, attempts.at(-1)?.id ?? null);
+        const cursor: SessionCursor = { sessionQuestionId: nextId, round: 1, pendingAction: 'answer', shownHint: false };
+        await transaction.query('update sessions set cursor = $1::jsonb where id = $2 and user_id = $3', [cursor, sessionId, userId]);
       } else {
         await transaction.query('update sessions set cursor = $1::jsonb where id = $2 and user_id = $3', [decision.cursor, sessionId, userId]);
         await transaction.query(`update session_questions set shown_hint = $1, correction_rounds = correction_rounds + $2
@@ -195,6 +221,44 @@ export class Store {
       return true;
     });
     return found ? this.sessionView(userId, sessionId) : undefined;
+  }
+
+  private async completeSession(session: SessionRow, cursor: SessionCursor): Promise<void> {
+    const questions = await this.db.query<SessionQuestionRow>('select * from session_questions where session_id = $1 and user_id = $2 order by seq', [session.id, session.user_id]);
+    const attempts = await this.db.query<AttemptRow>('select * from attempts where session_id = $1 and user_id = $2 order by attempt_no', [session.id, session.user_id]);
+    const completedQuestions = questions.filter((question) => question.status === 'done').length;
+    const skippedQuestions = questions.filter((question) => question.status === 'parked').length;
+    const actualMinutes = Math.round((attempts.reduce((sum, attempt) => sum + (attempt.audio_ms ?? 0), 0) / 60000) * 10) / 10;
+    const stableEvidence: TrainingSummary['stableEvidence'] = [];
+    const retestEvidence: TrainingSummary['retestEvidence'] = [];
+    for (const question of questions) {
+      const done = attempts.filter((attempt) => attempt.session_question_id === question.id && attempt.eval_status === 'done');
+      const achieved = [...done].reverse().find((attempt) => attempt.analysis?.completion?.achieved);
+      if (achieved) stableEvidence.push({ question: question.question_snapshot.promptEn, attemptId: achieved.id });
+      else if (done.length > 0) retestEvidence.push({ question: question.question_snapshot.promptEn, target: question.objective.target, reasonZh: '本轮尚未达到完成标准' });
+    }
+    const summary: TrainingSummary = {
+      dayNo: session.day_no,
+      totalQuestions: session.total,
+      completedQuestions,
+      skippedQuestions,
+      incompleteQuestions: Math.max(0, session.total - completedQuestions - skippedQuestions),
+      rounds: attempts.length,
+      plannedMinutes: session.planned_minutes,
+      actualMinutes,
+      stableEvidence: stableEvidence.slice(0, 3),
+      retestEvidence: retestEvidence.slice(0, 3),
+      nextPlan: [
+        `复盘 Day ${session.day_no}：完成 ${completedQuestions} 题、跳过 ${skippedQuestions} 题`,
+        ...(retestEvidence.length ? [`换场景复测：${[...new Set(retestEvidence.map((item) => item.target))].slice(0, 2).join('、')}`] : []),
+        ...(stableEvidence.length ? [`保持已稳定表达：${stableEvidence.slice(0, 1).map((item) => item.question).join('')}`] : []),
+      ],
+      generatedAt: new Date().toISOString(),
+    };
+    await this.db.query(`update sessions set status = 'completed', ended_at = now(), cursor = $1::jsonb, summary = $2::jsonb,
+      active_seconds = (select coalesce(sum(audio_ms), 0) / 1000 from attempts where session_id = $3 and user_id = $4)
+      where id = $3 and user_id = $4`, [cursor, summary, session.id, session.user_id]);
+    await this.createHandbook(session.user_id, session.id);
   }
 
   async dueReviews(userId: string): Promise<ReviewView[]> {
@@ -383,6 +447,7 @@ export class Store {
       round((coalesce((select sum(audio_ms) from attempts where user_id = $1 and created_at::date = current_date), 0) / 60000.0)::numeric, 2)::float as minutes,
       (select count(*)::int from sessions where user_id = $1 and started_at::date = current_date) as sessions`, [userId]);
     const latest = await this.db.one<SessionRow>('select * from sessions where user_id = $1 order by created_at desc limit 1', [userId]);
+    const dayRow = await this.db.one<{ next: number }>('select coalesce(max(day_no), 0) + 1 as next from sessions where user_id = $1', [userId]);
     return {
       user: toAuthUser(user),
       quota: {
@@ -390,6 +455,7 @@ export class Store {
         globalCapMinutes: settings.global_monthly_cap_minutes, globalUsedMinutes: globalMs / 60000,
       },
       today: today ?? { minutes: 0, sessions: 0 }, dueReviews: (await this.dueReviews(userId)).length,
+      nextDayNo: dayRow?.next ?? 1,
       latestSession: latest ? await this.sessionView(userId, latest.id) : null,
     };
   }
@@ -468,7 +534,12 @@ export class Store {
       const pendingAction = evaluationPrimaryAction({
         kind: processing.session.kind, round: processing.session.cursor.round, evalStatus: 'done', coach: input.coach, analysis,
       });
-      const cursor: SessionCursor = { ...processing.session.cursor, pendingAction };
+      const followupPrompt = pendingAction === 'retry' ? input.coach.followup_question_en?.trim() : undefined;
+      const cursor: SessionCursor = {
+        ...processing.session.cursor,
+        pendingAction,
+        ...(followupPrompt ? { followupPrompt } : { followupPrompt: undefined }),
+      };
       await transaction.query('update sessions set cursor = $1::jsonb where id = $2 and user_id = $3', [cursor, processing.session.id, processing.attempt.user_id]);
       if (input.provider === 'azure' && input.billingStatus === 'billable') {
         const period = new Date().toISOString().slice(0, 7);
@@ -517,6 +588,32 @@ export class Store {
       const after = await transaction.one<UserRow>('select * from users where id = $1', [id]);
       await new Store(transaction).audit(adminId, 'update_user', 'user', id, toAuthUser(before), after ? toAuthUser(after) : null);
       return after ? toAuthUser(after) : undefined;
+    });
+  }
+
+  async adminResetPassword(adminId: string, id: string, newPassword: string): Promise<AuthUser | undefined> {
+    const passwordHash = await hashPassword(newPassword);
+    return this.db.transaction(async (transaction) => {
+      const before = await transaction.one<UserRow>('select * from users where id = $1 for update', [id]);
+      if (!before) return undefined;
+      await transaction.query('update users set password_hash = $1, password_changed_at = now() where id = $2', [passwordHash, id]);
+      await transaction.query('delete from auth_sessions where user_id = $1', [id]);
+      const after = await transaction.one<UserRow>('select * from users where id = $1', [id]);
+      await new Store(transaction).audit(adminId, 'reset_password', 'user', id, null, { username: before.username, passwordChangedAt: after?.password_changed_at ?? null });
+      return after ? toAuthUser(after) : undefined;
+    });
+  }
+
+  async createUser(adminId: string, input: { username: string; password: string; displayName?: string; role: 'user' | 'admin'; monthlyCapMinutes?: number }): Promise<AuthUser> {
+    const passwordHash = await hashPassword(input.password);
+    return this.db.transaction(async (transaction) => {
+      const created = await transaction.one<UserRow>(`insert into users(id, username, password_hash, role, display_name, monthly_cap_minutes)
+        values ($1, $2, $3, $4, $5, $6) on conflict(username) do nothing returning *`, [
+        randomUUID(), input.username, passwordHash, input.role, input.displayName || null, input.monthlyCapMinutes ?? 60,
+      ]);
+      if (!created) throw new StoreError('Username already exists', 'INVALID_STATE');
+      await new Store(transaction).audit(adminId, 'create_user', 'user', created.id, null, toAuthUser(created));
+      return toAuthUser(created);
     });
   }
 
@@ -650,17 +747,47 @@ export class Store {
   private async createHandbook(userId: string, sessionId: string): Promise<void> {
     const existing = await this.db.one('select id from handbooks where user_id = $1 and session_id = $2', [userId, sessionId]);
     if (existing) return;
-    const attempts = await this.db.query<AttemptRow>('select * from attempts where user_id = $1 and session_id = $2 order by created_at', [userId, sessionId]);
-    const errors = await this.errors(userId);
+    const [session, questions, attempts, errors] = await Promise.all([
+      this.db.one<SessionRow>('select * from sessions where id = $1 and user_id = $2', [sessionId, userId]),
+      this.db.query<SessionQuestionRow>('select * from session_questions where session_id = $1 and user_id = $2 order by seq', [sessionId, userId]),
+      this.db.query<AttemptRow>('select * from attempts where user_id = $1 and session_id = $2 order by created_at', [userId, sessionId]),
+      this.errors(userId),
+    ]);
+    if (!session) return;
+    const summary = session.summary as TrainingSummary | null;
     const scoreValues = attempts.map((attempt) => attempt.scores?.overall).filter((score): score is number => typeof score === 'number');
     const average = scoreValues.length ? Math.round(scoreValues.reduce((sum, score) => sum + score, 0) / scoreValues.length) : null;
+    const topErrors = errors.slice(0, 6).map((error) => `- ${String(error.label)}（${String(error.mastery)}，出现 ${String(error.occurrences)} 次）`);
+    const improved = questions
+      .map((question) => {
+        const latest = [...attempts].reverse().find((attempt) => attempt.session_question_id === question.id && (attempt.analysis?.improved_answer_en || attempt.coach?.improved_answer_en));
+        const text = latest?.analysis?.improved_answer_en ?? latest?.coach?.improved_answer_en;
+        return text ? `- **${question.question_snapshot.promptEn}**\n  - 更自然的表达：${text}` : null;
+      })
+      .filter((item): item is string => Boolean(item));
+    const chunks = [...new Set(attempts.flatMap((attempt) => (attempt.analysis?.chunks ?? []).filter((chunk) => chunk.used).map((chunk) => chunk.chunk)))].slice(0, 8);
+    const cases = questions
+      .map((question, index) => {
+        const latest = [...attempts].reverse().find((attempt) => attempt.session_question_id === question.id);
+        const transcript = latest?.revised_transcript || latest?.raw_transcript || latest?.text_answer;
+        return transcript ? `${index + 1}. 题面：${question.question_snapshot.promptEn}\n   - 你的真实作答：${transcript}` : null;
+      })
+      .filter((item): item is string => Boolean(item));
+    const retests = (summary?.retestEvidence ?? []).map((item) => `- 换场景复测 ${item.target}：${item.question}`);
     const markdown = [
-      '# Spoken English Training Handbook', '', `- Session: ${sessionId}`, `- Attempts: ${attempts.length}`,
-      `- Average score: ${average ?? 'not available'}`, '', '## Review focus',
-      ...(errors.length ? errors.slice(0, 10).map((error) => `- ${String(error.label)} (${String(error.mastery)})`) : ['- No errors recorded.']),
+      `# Day ${session.day_no > 0 ? session.day_no : '—'} 训练手册 / Training Handbook`, '',
+      `- 计划时长：${session.planned_minutes} 分钟；实测时长：${summary?.actualMinutes ?? Math.round((attempts.reduce((sum, attempt) => sum + (attempt.audio_ms ?? 0), 0) / 60000) * 10) / 10} 分钟`,
+      `- 完成：${summary?.completedQuestions ?? questions.filter((question) => question.status === 'done').length} 题；跳过：${summary?.skippedQuestions ?? 0} 题；回答轮数：${summary?.rounds ?? attempts.length} 轮`,
+      `- 平均分：${average ?? '未测'}`, '',
+      '## 高频错误 / Recurring errors', ...(topErrors.length ? topErrors : ['- 暂无记录。']), '',
+      '## 自然表达 / Natural phrasing', ...(improved.length ? improved : ['- 暂无记录。']), '',
+      '## 可复用语块 / Reusable chunks', ...(chunks.length ? chunks.map((chunk) => `- ${chunk}`) : ['- 暂无记录。']), '',
+      '## 真实案例 / Real cases', ...(cases.length ? cases : ['- 暂无记录。']), '',
+      '## 无提示复习题 / Retest prompts', ...(retests.length ? retests : ['- 用新场景复述本次最薄弱的一个目标。']), '',
+      '## 课前计划 / Kicking off the next day', ...(summary?.nextPlan?.length ? summary.nextPlan.map((item) => `- ${item}`) : ['- 复盘本次完成情况，并换场景复测一个薄弱点。']),
     ].join('\n');
     await this.db.query(`insert into handbooks(id, user_id, session_id, day_no, source_session_ids, markdown)
-      values ($1,$2,$3,0,$4::uuid[],$5)`, [randomUUID(), userId, sessionId, [sessionId], markdown]);
+      values ($1,$2,$3,$4,$5::uuid[],$6)`, [randomUUID(), userId, sessionId, session.day_no, [sessionId], markdown]);
   }
 }
 
@@ -706,7 +833,7 @@ function toStateAttempts(rows: AttemptRow[]): Array<{ id: string; answerType: An
 }
 
 export class StoreError extends Error {
-  constructor(message: string, public readonly code: 'NOT_FOUND' | 'INVALID_STATE') {
+  constructor(message: string, public readonly code: 'NOT_FOUND' | 'INVALID_STATE' | 'INVALID_CREDENTIALS') {
     super(message);
     this.name = 'StoreError';
   }

@@ -28,6 +28,7 @@ export interface DashboardData {
   quota: Quota;
   today: { minutes: number; sessions: number };
   dueReviews: number;
+  nextDayNo?: number;
   latestSession?: SessionView | null;
 }
 
@@ -47,7 +48,23 @@ export interface SessionQuestion {
   round: number;
   maxRounds: 1 | 2 | 3;
   primaryAction: 'answer' | 'retry' | 'next';
+  suggestedSeconds: number | null;
   hint?: string;
+}
+
+export interface TrainingSummary {
+  dayNo: number;
+  totalQuestions: number;
+  completedQuestions: number;
+  skippedQuestions: number;
+  incompleteQuestions: number;
+  rounds: number;
+  plannedMinutes: number;
+  actualMinutes: number;
+  stableEvidence: Array<{ question: string; attemptId?: string; target?: string; reasonZh?: string }>;
+  retestEvidence: Array<{ question: string; attemptId?: string; target?: string; reasonZh?: string }>;
+  nextPlan: string[];
+  generatedAt: string;
 }
 
 export interface SessionView {
@@ -56,11 +73,15 @@ export interface SessionView {
   mode: TrainingMode;
   kind: SessionKind;
   status: 'active' | 'paused' | 'completed';
+  dayNo: number;
+  plannedMinutes: number;
   currentQuestion: SessionQuestion | null;
   completed: number;
+  skipped: number;
   total: number;
   assessor: string;
   coach: string;
+  summary: TrainingSummary | null;
 }
 
 export interface ScoreSet {
@@ -100,6 +121,7 @@ export interface CoachFeedback {
   mastery?: 'shaky' | 'stable';
   provider: string;
   fallback: boolean;
+  fallbackReason?: 'not_configured' | 'request_failed';
 }
 
 export interface Fluency {

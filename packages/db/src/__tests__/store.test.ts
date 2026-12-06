@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  initializeDatabase, Store, verifyPassword, type SpokenDatabase,
+  initializeDatabase, Store, StoreError, verifyPassword, type SpokenDatabase,
 } from '../index.js';
 
 let database: SpokenDatabase;
@@ -24,10 +24,65 @@ describe('database seed and scoped repositories', () => {
     expect(baseline).toHaveLength(6);
   });
 
+  it('changes a user password and rejects the wrong current password', async () => {
+    const demo = (await store.userByUsername('demo'))!;
+    const before = await database.query('select password_changed_at from users where id = $1', [demo.id]);
+    expect(before[0].password_changed_at).toBeNull();
+    try {
+      await expect(store.changePassword(demo.id, 'wrong-current', 'NewPass123!')).rejects.toThrow(StoreError);
+      await store.changePassword(demo.id, 'Demo12345!', 'NewPass123!');
+      const row = (await store.userByUsername('demo'))!;
+      expect(await verifyPassword('Demo12345!', row.password_hash)).toBe(false);
+      expect(await verifyPassword('NewPass123!', row.password_hash)).toBe(true);
+      const after = await database.query('select password_changed_at from users where id = $1', [demo.id]);
+      expect(after[0].password_changed_at).not.toBeNull();
+    } finally {
+      await store.changePassword(demo.id, 'NewPass123!', 'Demo12345!');
+    }
+  });
+
+  it('lets an admin reset another user password and revokes their sessions', async () => {
+    const admin = (await store.userByUsername('admin'))!;
+    const demo = (await store.userByUsername('demo'))!;
+    await store.createAuthSession(demo.id, 'demo-reset-token', new Date(Date.now() + 60_000));
+    expect(await store.userBySessionToken('demo-reset-token')).toBeDefined();
+    try {
+      expect(await store.adminResetPassword(admin.id, demo.id, 'ResetPass123!')).toMatchObject({ id: demo.id });
+      const row = (await store.userByUsername('demo'))!;
+      expect(await verifyPassword('ResetPass123!', row.password_hash)).toBe(true);
+      expect(await verifyPassword('Demo12345!', row.password_hash)).toBe(false);
+      expect(await store.userBySessionToken('demo-reset-token')).toBeUndefined();
+      const audits = await database.query<{ action: string }>(`select action from audit_logs where target_id = $1 and action = 'reset_password'`, [demo.id]);
+      expect(audits).toHaveLength(1);
+    } finally {
+      await store.adminResetPassword(admin.id, demo.id, 'Demo12345!');
+    }
+    expect(await store.adminResetPassword(admin.id, randomUUID(), 'Another123!')).toBeUndefined();
+  });
+
+  it('lets an admin create users and rejects duplicate usernames', async () => {
+    const admin = (await store.userByUsername('admin'))!;
+    let createdId: string | undefined;
+    try {
+      const created = await store.createUser(admin.id, {
+        username: 'new-learner', password: 'NewLearner123!', displayName: 'New Learner', role: 'user', monthlyCapMinutes: 90,
+      });
+      createdId = created.id;
+      expect(created).toMatchObject({ username: 'new-learner', displayName: 'New Learner', role: 'user', status: 'active', monthlyCapMinutes: 90 });
+      const row = (await store.userByUsername('new-learner'))!;
+      expect(await verifyPassword('NewLearner123!', row.password_hash)).toBe(true);
+      await expect(store.createUser(admin.id, { username: 'new-learner', password: 'AnotherPass123!', role: 'user' })).rejects.toThrow(StoreError);
+      const audits = await database.query<{ action: string }>(`select action from audit_logs where target_id = $1 and action = 'create_user'`, [created.id]);
+      expect(audits).toHaveLength(1);
+    } finally {
+      if (createdId) await database.query('delete from users where id = $1', [createdId]);
+    }
+  });
+
   it('enforces cross-user isolation and idempotent attempt/job creation', async () => {
     const demo = (await store.userByUsername('demo'))!;
     const admin = (await store.userByUsername('admin'))!;
-    const session = await store.createSession(demo.id, 'daily_mix', 'diagnostic', 'mock', 'template');
+    const session = await store.createSession(demo.id, { mode: 'daily_mix', kind: 'diagnostic' }, 'mock', 'template');
     expect(session.currentQuestion?.promptEn).toContain('Listen and repeat');
     expect(await store.sessionView(admin.id, session.id)).toBeUndefined();
 
@@ -48,7 +103,7 @@ describe('database seed and scoped repositories', () => {
 
   it('commits assessment, coaching and cursor atomically without mock Azure usage', async () => {
     const demo = (await store.userByUsername('demo'))!;
-    const session = await store.createSession(demo.id, 'conversation', 'training', 'mock', 'template');
+    const session = await store.createSession(demo.id, { mode: 'conversation', kind: 'training' }, 'mock', 'template');
     const created = await store.createAttempt({
       id: randomUUID(), userId: demo.id, sessionId: session.id, sessionQuestionId: session.currentQuestion!.id,
       clientAttemptId: 'assessment-test-key', answerType: 'first_answer', hintRequested: false,
@@ -73,7 +128,7 @@ describe('database seed and scoped repositories', () => {
 
   it('advances after a correction when PGlite returns timestamp objects', async () => {
     const demo = (await store.userByUsername('demo'))!;
-    const session = await store.createSession(demo.id, 'conversation', 'training', 'mock', 'template');
+    const session = await store.createSession(demo.id, { mode: 'conversation', kind: 'training' }, 'mock', 'template');
     const first = await store.createAttempt({
       id: randomUUID(), userId: demo.id, sessionId: session.id, sessionQuestionId: session.currentQuestion!.id,
       clientAttemptId: 'planner-date-first-answer', answerType: 'first_answer', hintRequested: false,
@@ -85,11 +140,13 @@ describe('database seed and scoped repositories', () => {
       scores: null, provider: 'mock', billingStatus: 'not_billed', words: [], rawResult: { mock: true },
       coach: {
         ack: 'Retry once', improved_answer_en: 'I went yesterday.', next_action: 'reanswer_same_question', provider: 'template', fallback: false,
+        followup_question_en: 'What did you do after that?',
         errors: [{ type: 'tense', quote: 'I go', correction: 'I went', why_zh: '使用过去时。', evidence: 'text' }],
       },
     });
     const retry = await store.performSessionAction(demo.id, session.id, 'retry');
     expect(retry?.currentQuestion?.round).toBe(2);
+    expect(retry?.currentQuestion?.promptEn).toBe('What did you do after that?');
     const second = await store.createAttempt({
       id: randomUUID(), userId: demo.id, sessionId: session.id, sessionQuestionId: session.currentQuestion!.id,
       clientAttemptId: 'planner-date-reanswer', answerType: 'reanswer', hintRequested: false,
@@ -107,7 +164,7 @@ describe('database seed and scoped repositories', () => {
 
   it('persists a handbook snapshot when the final question completes', async () => {
     const demo = (await store.userByUsername('demo'))!;
-    const session = await store.createSession(demo.id, 'conversation', 'training', 'mock', 'template');
+    const session = await store.createSession(demo.id, { mode: 'conversation', kind: 'training' }, 'mock', 'template');
     await database.query('update sessions set total = 1 where id = $1 and user_id = $2', [session.id, demo.id]);
     const created = await store.createAttempt({
       id: randomUUID(), userId: demo.id, sessionId: session.id, sessionQuestionId: session.currentQuestion!.id,
@@ -124,5 +181,21 @@ describe('database seed and scoped repositories', () => {
     expect(completed).toMatchObject({ status: 'completed', currentQuestion: null, completed: 1 });
     const handbooks = await store.handbooks(demo.id);
     expect(handbooks[0]).toMatchObject({ sessionId: session.id, markdown: expect.stringContaining('Training Handbook') });
+  });
+
+  it('creates a Day-based plan with configurable size and records skip/finish summaries', async () => {
+    const demo = (await store.userByUsername('demo'))!;
+    const first = await store.createSession(demo.id, { mode: 'daily_mix', total: 3, plannedMinutes: 15 }, 'mock', 'template');
+    expect(first).toMatchObject({ total: 3, plannedMinutes: 15 });
+    expect(first.dayNo).toBeGreaterThan(0);
+    const second = await store.createSession(demo.id, { mode: 'daily_mix', total: 3 }, 'mock', 'template');
+    expect(second.dayNo).toBe(first.dayNo + 1);
+    expect(second.currentQuestion?.suggestedSeconds).toBeGreaterThan(0);
+    const skipped = await store.performSessionAction(demo.id, second.id, 'skip');
+    expect(skipped).toMatchObject({ skipped: 1, completed: 0 });
+    expect(skipped?.currentQuestion?.seq).toBe(2);
+    const finished = await store.performSessionAction(demo.id, second.id, 'finish');
+    expect(finished).toMatchObject({ status: 'completed', currentQuestion: null });
+    expect(finished?.summary).toMatchObject({ dayNo: second.dayNo, skippedQuestions: 1, plannedMinutes: 30, totalQuestions: 3 });
   });
 });

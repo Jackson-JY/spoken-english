@@ -22,7 +22,7 @@ export function ReviewPage() {
     onSettled: () => setPendingId(null),
   });
   const startReview = useMutation({
-    mutationFn: () => api.sessions.create('daily_mix', 'review'),
+    mutationFn: () => api.sessions.create({ mode: 'daily_mix', kind: 'review' }),
     onSuccess: ({ session }) => navigate(`/sessions/${session.id}`),
   });
 

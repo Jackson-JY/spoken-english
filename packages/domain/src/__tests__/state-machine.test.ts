@@ -14,6 +14,20 @@ const cursor = (override: Partial<SessionCursor> = {}): SessionCursor => ({
 const question = { id: 'q1', seq: 1, correctionRounds: 0, shownHint: false };
 
 describe('server session state machine', () => {
+  it('skips the current question or finishes the day immediately', () => {
+    const attempts = [{ id: 'a1', answerType: 'first_answer' as const, hintRequested: false, evalStatus: 'done' as const }];
+    const skip = applySessionAction({ kind: 'training', action: 'skip', cursor: cursor({ pendingAction: 'next' }), attempts, isLastQuestion: false });
+    expect(skip).toMatchObject({ skipped: true, advance: true, complete: false });
+    const skipLast = applySessionAction({ kind: 'training', action: 'skip', cursor: cursor({ pendingAction: 'next' }), attempts, isLastQuestion: true });
+    expect(skipLast).toMatchObject({ skipped: true, advance: false, complete: true });
+    const finish = applySessionAction({ kind: 'training', action: 'finish', cursor: cursor({ pendingAction: 'retry' }), attempts, isLastQuestion: false });
+    expect(finish).toMatchObject({ skipped: false, advance: false, complete: true });
+    expect(() => applySessionAction({
+      kind: 'training', action: 'skip', cursor: cursor(),
+      attempts: [{ id: 'a2', answerType: 'first_answer', hintRequested: false, evalStatus: 'running' }], isLastQuestion: false,
+    })).toThrow('active attempt');
+  });
+
   it('forbids a hint on the first answer and allows only one active attempt', () => {
     expect(() => assertAttemptAllowed({
       kind: 'training', cursor: cursor(), question, attempts: [], answerType: 'first_answer', hintRequested: true,

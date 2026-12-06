@@ -1,4 +1,4 @@
-import type { AnswerType, CoachOutput, EvalStatus, PrimaryAction, SessionKind } from './contracts.js';
+import type { AnswerType, CoachOutput, EvalStatus, PrimaryAction, SessionActionType, SessionKind } from './contracts.js';
 import type { AttemptAnalysis } from './analysis.js';
 
 export const MAX_QUESTION_ROUNDS = 3 as const;
@@ -9,6 +9,8 @@ export interface SessionCursor {
   round: number;
   pendingAction: 'answer' | 'wait' | 'retry' | 'next';
   shownHint: boolean;
+  /** 教练基于上一轮生成的追问；下一轮作答时作为题面展示。 */
+  followupPrompt?: string;
 }
 
 export interface StateQuestion {
@@ -102,12 +104,26 @@ export function primaryActionForCursor(cursor: SessionCursor): PrimaryAction {
 
 export function applySessionAction(input: {
   kind: SessionKind;
-  action: 'hint' | 'retry' | 'next';
+  action: SessionActionType;
   cursor: SessionCursor;
   attempts: readonly StateAttempt[];
   isLastQuestion: boolean;
-}): { cursor: SessionCursor; complete: boolean; advance: boolean; correctionRoundsDelta: number } {
+}): { cursor: SessionCursor; complete: boolean; advance: boolean; correctionRoundsDelta: number; skipped: boolean } {
   const { action, cursor } = input;
+  if (action === 'finish') {
+    if (input.attempts.some(isAttemptActive)) throw new StateRuleError('Wait for the active attempt before finishing', 'ACTIVE_ATTEMPT_EXISTS');
+    return { cursor: { ...cursor, pendingAction: 'wait' }, complete: true, advance: false, correctionRoundsDelta: 0, skipped: false };
+  }
+  if (action === 'skip') {
+    if (input.attempts.some(isAttemptActive)) throw new StateRuleError('Wait for the active attempt before skipping', 'ACTIVE_ATTEMPT_EXISTS');
+    return {
+      cursor: { ...cursor, pendingAction: 'wait' },
+      complete: input.isLastQuestion,
+      advance: !input.isLastQuestion,
+      correctionRoundsDelta: 0,
+      skipped: true,
+    };
+  }
   if (action === 'hint') {
     if (input.kind === 'diagnostic') throw new StateRuleError('Hints are disabled during diagnostics', 'DIAGNOSTIC_HINT_FORBIDDEN');
     if (input.attempts.length === 0 || input.attempts.some(isAttemptActive)) {
@@ -117,7 +133,7 @@ export function applySessionAction(input: {
     if (cursor.pendingAction !== 'retry' || cursor.round >= MAX_QUESTION_ROUNDS) {
       throw new StateRuleError('A hint is not the available action for this round', 'HINT_NOT_AVAILABLE');
     }
-    return { cursor: { ...cursor, round: cursor.round + 1, shownHint: true, pendingAction: 'answer' }, complete: false, advance: false, correctionRoundsDelta: 1 };
+    return { cursor: { ...cursor, round: cursor.round + 1, shownHint: true, pendingAction: 'answer' }, complete: false, advance: false, correctionRoundsDelta: 1, skipped: false };
   }
   if (action === 'retry') {
     if (input.kind === 'diagnostic') throw new StateRuleError('Retries are disabled during diagnostics', 'DIAGNOSTIC_RETRY_FORBIDDEN');
@@ -128,6 +144,7 @@ export function applySessionAction(input: {
       complete: false,
       advance: false,
       correctionRoundsDelta: 1,
+      skipped: false,
     };
   }
   if (cursor.pendingAction !== 'next') throw new StateRuleError('Next is not the current primary action', 'NEXT_NOT_AVAILABLE');
@@ -136,5 +153,6 @@ export function applySessionAction(input: {
     complete: input.isLastQuestion,
     advance: !input.isLastQuestion,
     correctionRoundsDelta: 0,
+    skipped: false,
   };
 }

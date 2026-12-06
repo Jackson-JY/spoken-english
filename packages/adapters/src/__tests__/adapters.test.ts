@@ -2,7 +2,7 @@ import { mkdtemp, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { LocalStorageDriver, MockAssessor, OpenAICompatibleCoach, OssStorageDriver, TemplateCoach } from '../index.js';
+import { createCoachProvider, LocalStorageDriver, MockAssessor, OpenAICompatibleCoach, OssStorageDriver, TemplateCoach } from '../index.js';
 
 describe('storage and local providers', () => {
   it('writes private local objects and prevents path traversal', async () => {
@@ -36,6 +36,29 @@ describe('storage and local providers', () => {
     expect(result.errors[0]?.correction).toBe('I went');
     expect(result.next_action).toBe('reanswer_same_question');
     expect(result.provider).toBe('template');
+  });
+
+  it('distinguishes missing configuration from failed coach requests', async () => {
+    const request = {
+      mode: 'conversation' as const, promptEn: 'What did you do yesterday?', transcript: 'I went home',
+      transcriptSource: 'raw' as const, hasAudioAssessment: false,
+      objective: { target: 'tense:past', tags: ['tense'], reason: 'test', difficulty: 'easy' as const },
+    };
+    const missing = await createCoachProvider({ COACH_PROVIDER: 'openai' }).coach(request);
+    expect(missing).toMatchObject({ provider: 'template', fallback: true, fallbackReason: 'not_configured' });
+    const original = globalThis.fetch;
+    globalThis.fetch = async () => { throw new Error('request timed out'); };
+    try {
+      const failed = await createCoachProvider({
+        COACH_PROVIDER: 'openai', OPENAI_BASE_URL: 'https://example.test/v1', OPENAI_API_KEY: 'test', OPENAI_MODEL: 'test', OPENAI_TIMEOUT_MS: '30000',
+      }).coach(request);
+      expect(failed).toMatchObject({ provider: 'template', fallback: true, fallbackReason: 'request_failed' });
+    } finally {
+      globalThis.fetch = original;
+    }
+    expect(() => createCoachProvider({
+      COACH_PROVIDER: 'openai', OPENAI_BASE_URL: 'https://example.test/v1', OPENAI_API_KEY: 'test', OPENAI_MODEL: 'test', OPENAI_TIMEOUT_MS: '100',
+    })).toThrow('OPENAI_TIMEOUT_MS');
   });
 
   it('normalizes drifted model output instead of discarding the response', async () => {

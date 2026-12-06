@@ -25,7 +25,7 @@ export interface CoachProvider {
 
 export class TemplateCoach implements CoachProvider {
   readonly name = 'template';
-  constructor(private readonly fallback = false) {}
+  constructor(private readonly fallback = false, private readonly fallbackReason?: CoachOutput['fallbackReason']) {}
 
   async coach(request: CoachRequest): Promise<CoachOutput> {
     const errors: CoachError[] = [];
@@ -71,7 +71,7 @@ export class TemplateCoach implements CoachProvider {
       next_action: errors.length ? 'reanswer_same_question' : 'next_question', mastery: errors.length ? 'shaky' : 'stable',
       analysis,
     };
-    return { ...turn, provider: this.name, fallback: this.fallback };
+    return { ...turn, provider: this.name, fallback: this.fallback, ...(this.fallbackReason ? { fallbackReason: this.fallbackReason } : {}) };
   }
 }
 
@@ -240,7 +240,7 @@ export class OpenAICompatibleCoach implements CoachProvider {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         const response = await fetch(`${this.config.baseUrl.replace(/\/$/, '')}/chat/completions`, {
-          method: 'POST', signal: AbortSignal.timeout(this.config.timeoutMs ?? 8000),
+          method: 'POST', signal: AbortSignal.timeout(this.config.timeoutMs ?? 30000),
           headers: { authorization: `Bearer ${this.config.apiKey}`, 'content-type': 'application/json' },
           body: JSON.stringify({
             model: this.config.model, temperature: 0.2, response_format: { type: 'json_object' },
@@ -300,8 +300,12 @@ export function createCoachProvider(environment: NodeJS.ProcessEnv = process.env
   const baseUrl = environment.OPENAI_BASE_URL;
   const apiKey = environment.OPENAI_API_KEY;
   const model = environment.OPENAI_MODEL;
-  if (!baseUrl || !apiKey || !model) return new TemplateCoach(true);
-  return new FallbackCoach(new OpenAICompatibleCoach({ baseUrl, apiKey, model }), new TemplateCoach(true));
+  if (!baseUrl || !apiKey || !model) return new TemplateCoach(true, 'not_configured');
+  const timeoutMs = Number(environment.OPENAI_TIMEOUT_MS ?? 30000);
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 120000) {
+    throw new Error('OPENAI_TIMEOUT_MS must be an integer between 1000 and 120000');
+  }
+  return new FallbackCoach(new OpenAICompatibleCoach({ baseUrl, apiKey, model, timeoutMs }), new TemplateCoach(true, 'request_failed'));
 }
 
 function stripJsonFence(content: string): string {

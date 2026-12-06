@@ -14,9 +14,9 @@ import {
 } from '@spoken/db';
 import {
   type AuthUser,
-  adminSettingsPatchSchema, adminTemplatePatchSchema, adminUserPatchSchema, attemptFieldsSchema,
-  createSessionRequestSchema, loginRequestSchema, reviewCompleteSchema, sessionActionRequestSchema,
-  StateRuleError, transcriptRevisionSchema,
+  adminSettingsPatchSchema, adminTemplatePatchSchema, adminUserCreateSchema, adminUserPatchSchema, adminUserPasswordSchema, attemptFieldsSchema,
+  changePasswordRequestSchema, createSessionRequestSchema, loginRequestSchema, reviewCompleteSchema,
+  sessionActionRequestSchema, StateRuleError, transcriptRevisionSchema,
 } from '@spoken/domain';
 import { JobProcessor } from '@spoken/worker/processor';
 import { ZodError, z } from 'zod';
@@ -83,7 +83,7 @@ export async function buildApp(options: ApiOptions = {}): Promise<FastifyInstanc
     }
     if (error instanceof HttpError) return reply.status(error.statusCode).send({ error: { code: error.code, message: error.message } });
     if (error instanceof StoreError) {
-      const status = error.code === 'NOT_FOUND' ? 404 : 409;
+      const status = error.code === 'NOT_FOUND' ? 404 : error.code === 'INVALID_CREDENTIALS' ? 401 : 409;
       return reply.status(status).send({ error: { code: error.code, message: error.message } });
     }
     if (error instanceof StateRuleError) return reply.status(409).send({ error: { code: error.code, message: error.message } });
@@ -122,11 +122,18 @@ export async function buildApp(options: ApiOptions = {}): Promise<FastifyInstanc
   });
 
   app.get('/api/auth/me', { preHandler: authenticate }, async (request) => ({ user: user(request) }));
+  app.patch('/api/auth/password', { preHandler: authenticate }, async (request) => {
+    const input = changePasswordRequestSchema.parse(request.body);
+    const currentUser = user(request);
+    await store.changePassword(currentUser.id, input.currentPassword, input.newPassword);
+    await store.deleteOtherAuthSessions(currentUser.id, request.cookies[SESSION_COOKIE]);
+    return { ok: true };
+  });
   app.get('/api/dashboard', { preHandler: authenticate }, async (request) => store.dashboard(user(request).id));
 
   app.post('/api/sessions', { preHandler: authenticate }, async (request) => {
     const input = createSessionRequestSchema.parse(request.body);
-    const session = await store.createSession(user(request).id, input.mode, input.kind, assessor.name, coach.name);
+    const session = await store.createSession(user(request).id, input, assessor.name, coach.name);
     return { session };
   });
 
@@ -280,10 +287,22 @@ export async function buildApp(options: ApiOptions = {}): Promise<FastifyInstanc
 
   app.get('/api/admin/overview', { preHandler: requireAdmin }, async () => store.adminOverview());
   app.get('/api/admin/users', { preHandler: requireAdmin }, async () => ({ users: await store.listUsers() }));
+  app.post('/api/admin/users', { preHandler: requireAdmin }, async (request, reply) => {
+    const input = adminUserCreateSchema.parse(request.body);
+    const created = await store.createUser(user(request).id, input);
+    return reply.status(201).send({ user: created });
+  });
   app.patch('/api/admin/users/:id', { preHandler: requireAdmin }, async (request) => {
     const { id } = idParamsSchema.parse(request.params);
     const input = adminUserPatchSchema.parse(request.body);
     const updated = await store.adminUpdateUser(user(request).id, id, input);
+    if (!updated) throw new HttpError(404, 'NOT_FOUND', 'User not found');
+    return { user: updated };
+  });
+  app.patch('/api/admin/users/:id/password', { preHandler: requireAdmin }, async (request) => {
+    const { id } = idParamsSchema.parse(request.params);
+    const input = adminUserPasswordSchema.parse(request.body);
+    const updated = await store.adminResetPassword(user(request).id, id, input.newPassword);
     if (!updated) throw new HttpError(404, 'NOT_FOUND', 'User not found');
     return { user: updated };
   });

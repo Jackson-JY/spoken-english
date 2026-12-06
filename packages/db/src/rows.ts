@@ -2,7 +2,7 @@ import type {
   AnswerType, AttemptAnalysis, AttemptView, AuthUser, CoachOutput, EvalStatus, FluencyMetrics, Objective, QuestionSnapshot,
   Scores, SessionKind, SessionMode, SessionView, WordTiming,
 } from '@spoken/domain';
-import { buildL1Feedback, classifyQuestionType, completionPolicy } from '@spoken/domain';
+import { buildL1Feedback, classifyQuestionType, completionPolicy, suggestedSecondsForRound } from '@spoken/domain';
 import type { SessionCursor } from '@spoken/domain';
 
 export interface UserRow {
@@ -15,6 +15,7 @@ export interface UserRow {
   monthly_cap_minutes: number;
   created_at: Date | string;
   last_login_at: Date | string | null;
+  password_changed_at: Date | string | null;
 }
 
 export interface SessionRow {
@@ -25,6 +26,10 @@ export interface SessionRow {
   status: 'active' | 'paused' | 'completed';
   cursor: SessionCursor;
   total: number;
+  day_no: number;
+  planned_minutes: number;
+  intro_summary: string | null;
+  summary: Record<string, unknown> | null;
   assessor: string;
   coach: string;
   started_at: Date | string;
@@ -122,19 +127,25 @@ export function toSessionView(bundle: SessionBundle): SessionView {
   const { session } = bundle;
   const current = bundle.questions.find((question) => question.id === session.cursor.sessionQuestionId);
   const primaryAction = session.cursor.pendingAction === 'retry' ? 'retry' : session.cursor.pendingAction === 'next' ? 'next' : 'answer';
-  const maxRounds = current && session.kind !== 'diagnostic'
-    ? Math.min(3, completionPolicy(classifyQuestionType({
-      mode: session.mode, objective: current.objective, origin: current.origin,
-    })).maxRounds) as 1 | 2 | 3
+  const questionType = current && session.kind !== 'diagnostic'
+    ? classifyQuestionType({ mode: session.mode, objective: current.objective, origin: current.origin })
+    : null;
+  const maxRounds = questionType
+    ? Math.min(3, completionPolicy(questionType).maxRounds) as 1 | 2 | 3
     : 3;
+  const suggestedSeconds = questionType ? suggestedSecondsForRound(questionType, session.cursor.round) : null;
   return {
     id: session.id, userId: session.user_id, mode: session.mode, kind: session.kind, status: session.status,
+    dayNo: session.day_no, plannedMinutes: session.planned_minutes,
     completed: bundle.questions.filter((question) => question.status === 'done').length,
+    skipped: bundle.questions.filter((question) => question.status === 'parked').length,
     total: session.total, assessor: session.assessor, coach: session.coach,
+    summary: (session.summary as SessionView['summary']) ?? null,
     currentQuestion: session.status === 'completed' || !current ? null : {
-      id: current.id, seq: current.seq, promptEn: current.question_snapshot.promptEn,
+      id: current.id, seq: current.seq,
+      promptEn: session.cursor.round > 1 && session.cursor.followupPrompt ? session.cursor.followupPrompt : current.question_snapshot.promptEn,
       ...(current.question_snapshot.referenceAnswer ? { referenceAnswer: current.question_snapshot.referenceAnswer } : {}),
-      objective: current.objective, round: session.cursor.round, maxRounds, primaryAction,
+      objective: current.objective, round: session.cursor.round, maxRounds, primaryAction, suggestedSeconds,
       ...(session.cursor.shownHint && current.question_snapshot.hint ? { hint: current.question_snapshot.hint } : {}),
     },
   };

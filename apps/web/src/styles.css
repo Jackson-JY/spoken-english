@@ -362,6 +362,22 @@ td code { white-space: nowrap; }
 .compact-select { min-width: 96px; }
 .save-label { color: var(--success); display: block; font-size: 12px; margin-bottom: 4px; }
 .error-label { color: var(--error); display: block; max-width: 200px; font-size: 12px; margin-bottom: 4px; }
+.table-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.modal-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 20px; background: rgba(21, 27, 26, .48); }
+.modal-card { width: 100%; max-width: 440px; padding: 24px; border-radius: var(--radius-lg); background: var(--neutral-0); box-shadow: 0 24px 60px rgba(21, 27, 26, .22); }
+.modal-card h2 { margin-bottom: 8px; }
+.modal-card .muted { color: var(--neutral-600); line-height: 1.7; }
+.modal-card .field { margin: 14px 0; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.plan-config { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 14px 0; padding: 10px 12px; border-radius: var(--radius-md); background: rgba(255, 255, 255, .14); }
+.plan-config label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.plan-config select { padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .4); background: rgba(255, 255, 255, .9); color: var(--neutral-900); }
+.plan-config small { font-size: 12px; opacity: .8; }
+.question-actions-extra { margin-top: 14px; text-align: center; }
+.session-summary { display: grid; gap: 12px; margin: 16px 0; padding: 16px; border-radius: var(--radius-md); background: var(--neutral-50, #f6f8f7); }
+.session-summary strong { display: block; margin-bottom: 6px; font-size: 13px; }
+.session-summary ul { margin: 0; padding-left: 18px; }
+.session-summary li { margin: 4px 0; line-height: 1.6; }
 .job-error { max-width: 260px; color: var(--error); }
 .audit-detail { max-width: 380px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .template-editor { padding: 20px; }

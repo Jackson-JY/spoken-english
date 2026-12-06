@@ -111,13 +111,15 @@ export const api = {
       apiFetch<{ user: User }>('/auth/login', { method: 'POST', body: { username, password } }),
     logout: () => apiFetch<void>('/auth/logout', { method: 'POST' }),
     me: () => apiFetch<{ user: User | null }>('/auth/me'),
+    changePassword: (currentPassword: string, newPassword: string) =>
+      apiFetch<{ ok: true }>('/auth/password', { method: 'PATCH', body: { currentPassword, newPassword } }),
   },
   dashboard: () => apiFetch<DashboardData>('/dashboard'),
   sessions: {
-    create: (mode: TrainingMode, kind: SessionKind = 'training') =>
-      apiFetch<{ session: SessionView }>('/sessions', { method: 'POST', body: { mode, kind } }),
+    create: (input: { mode: TrainingMode; kind?: SessionKind; dayNo?: number; total?: number; plannedMinutes?: number; introSummary?: string }) =>
+      apiFetch<{ session: SessionView }>('/sessions', { method: 'POST', body: input }),
     get: (id: string) => apiFetch<{ session: SessionView }>(`/sessions/${encodeURIComponent(id)}`),
-    action: (id: string, action: 'hint' | 'retry' | 'next') =>
+    action: (id: string, action: 'hint' | 'retry' | 'next' | 'skip' | 'finish') =>
       apiFetch<{ session: SessionView }>(`/sessions/${encodeURIComponent(id)}/action`, {
         method: 'POST',
         body: { action },
@@ -171,8 +173,12 @@ export const api = {
   admin: {
     overview: () => apiFetch<AdminOverview>('/admin/overview'),
     users: () => apiFetch<{ items?: AdminUser[]; users?: AdminUser[] } | AdminUser[]>('/admin/users'),
+    createUser: (input: { username: string; password: string; displayName?: string; role?: 'user' | 'admin'; monthlyCapMinutes?: number }) =>
+      apiFetch<{ user: AdminUser }>('/admin/users', { method: 'POST', body: input }),
     updateUser: (id: string, input: { status?: string; monthlyCapMinutes?: number }) =>
       apiFetch<{ user: AdminUser }>(`/admin/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: input }),
+    resetUserPassword: (id: string, newPassword: string) =>
+      apiFetch<{ user: AdminUser }>(`/admin/users/${encodeURIComponent(id)}/password`, { method: 'PATCH', body: { newPassword } }),
     updateSettings: (globalMonthlyCapMinutes: number) =>
       apiFetch<unknown>('/admin/settings', { method: 'PATCH', body: { globalMonthlyCapMinutes } }),
     jobs: () => apiFetch<{ items?: AdminJob[]; jobs?: AdminJob[] } | AdminJob[]>('/admin/jobs'),

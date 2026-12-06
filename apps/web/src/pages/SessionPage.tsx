@@ -21,10 +21,11 @@ export function SessionPage() {
     enabled: Boolean(sessionId),
   });
   const action = useMutation({
-    mutationFn: (type: 'hint' | 'retry' | 'next') => api.sessions.action(sessionId, type),
+    mutationFn: (type: 'hint' | 'retry' | 'next' | 'skip' | 'finish') => api.sessions.action(sessionId, type),
     onSuccess: ({ session }) => {
       queryClient.setQueryData(['sessions', sessionId], session);
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['handbook'] });
     },
   });
 
@@ -33,25 +34,36 @@ export function SessionPage() {
   const session = sessionQuery.data;
   const question = session.currentQuestion;
   const isComplete = !question || ['completed', 'complete', 'finished'].includes(session.status);
+  const summary = session.summary;
 
   return (
     <div className="page session-page narrow-page">
-      <PageHeader back={() => navigate('/')} eyebrow={`${kindNames[session.kind]} · ${modeNames[session.mode]}`} title={question ? `第 ${question.seq} 题` : '本次训练已结束'} description={question ? `第 ${question.round} / ${question.maxRounds} 轮 · ${question.primaryAction === 'retry' ? '重说本题' : question.primaryAction === 'next' ? '进入下一题' : '独立作答'}` : '训练进度已保存'} />
-      <div className="session-progress-label"><span>已完成 {session.completed} / {session.total} 题</span><span>{session.total > 0 ? Math.round(session.completed / session.total * 100) : 0}%</span></div>
+      <PageHeader back={() => navigate('/')} eyebrow={`Day ${session.dayNo || '—'} · ${kindNames[session.kind]} · ${modeNames[session.mode]}`} title={question ? `第 ${question.seq} / ${session.total} 题` : '本次训练已结束'} description={question ? `第 ${question.round} / ${question.maxRounds} 轮 · 建议 ${question.suggestedSeconds ? `${question.suggestedSeconds} 秒` : '不限时'} · ${question.primaryAction === 'retry' ? '重说本题' : question.primaryAction === 'next' ? '进入下一题' : '独立作答'}` : `计划 ${session.plannedMinutes} 分钟`} />
+      <div className="session-progress-label"><span>已完成 {session.completed} / {session.total} 题{session.skipped > 0 ? ` · 已跳过 ${session.skipped} 题` : ''}</span><span>{session.status === 'active' ? <button className="text-link" type="button" onClick={() => action.mutate('finish')} disabled={action.isPending}>结束本次训练</button> : '已结束'}</span></div>
       <ProgressBar value={session.total > 0 ? session.completed / session.total * 100 : 0} label="会话题目完成进度" />
       {action.isError && <InlineNotice tone="error">{action.error instanceof Error ? action.error.message : '操作失败，请重试。'}</InlineNotice>}
-      {isComplete ? <section className="card completion-card"><EmptyState title="这一组练习已完成" description="可以回到今日页查看进度，或前往复习队列巩固。" /><div className="button-row"><Link className="button button-primary" to="/">返回今日</Link><Link className="button" to="/review">前往复习</Link></div></section> : <QuestionPanel key={`${question.id}-${question.round}-${question.primaryAction}`} session={session} question={question} actionPending={action.isPending} onHint={() => action.mutateAsync('hint')} onRetry={() => action.mutateAsync('retry')} onNext={() => action.mutate('next')} />}
+      {isComplete ? <section className="card completion-card">
+        <EmptyState title="这一组练习已完成" description={`完成 ${summary?.completedQuestions ?? session.completed} 题 · 跳过 ${summary?.skippedQuestions ?? session.skipped} 题 · 共 ${summary?.rounds ?? 0} 轮`} />
+        {summary && <div className="session-summary">
+          <p className="muted">计划 {summary.plannedMinutes} 分钟 · 实测 {summary.actualMinutes} 分钟</p>
+          {summary.stableEvidence.length > 0 && <div><strong>已稳定</strong><ul>{summary.stableEvidence.map((item) => <li key={`stable-${item.question}`}>{item.question}</li>)}</ul></div>}
+          {summary.retestEvidence.length > 0 && <div><strong>待换场景复测</strong><ul>{summary.retestEvidence.map((item) => <li key={`retest-${item.question}`}>{item.target ? `${item.target}：` : ''}{item.question}</li>)}</ul></div>}
+          {summary.nextPlan.length > 0 && <div><strong>下次训练</strong><ul>{summary.nextPlan.map((item) => <li key={item}>{item}</li>)}</ul></div>}
+        </div>}
+        <div className="button-row"><Link className="button button-primary" to="/">返回今日</Link><Link className="button" to="/handbook">查看手册</Link></div>
+      </section> : <QuestionPanel key={`${question.id}-${question.round}-${question.primaryAction}`} session={session} question={question} actionPending={action.isPending} onHint={() => action.mutateAsync('hint')} onRetry={() => action.mutateAsync('retry')} onNext={() => action.mutate('next')} onSkip={() => action.mutate('skip')} />}
     </div>
   );
 }
 
-function QuestionPanel({ session, question, actionPending, onHint, onRetry, onNext }: {
+function QuestionPanel({ session, question, actionPending, onHint, onRetry, onNext, onSkip }: {
   session: SessionView;
   question: SessionQuestion;
   actionPending: boolean;
   onHint: () => Promise<unknown>;
   onRetry: () => Promise<unknown>;
   onNext: () => void;
+  onSkip: () => void;
 }) {
   const navigate = useNavigate();
   const [answerMode, setAnswerMode] = useState<'audio' | 'text'>('audio');
@@ -92,7 +104,7 @@ function QuestionPanel({ session, question, actionPending, onHint, onRetry, onNe
   return (
     <>
       <section className="card question-card">
-        <div className="question-meta"><Badge tone="info">{session.mode.toUpperCase().replace('_', ' ')}</Badge>{question.round === 1 && <Badge>首答不展示提示</Badge>}</div>
+        <div className="question-meta"><Badge tone="info">{session.mode.toUpperCase().replace('_', ' ')}</Badge>{question.round === 1 && <Badge>首答不展示提示</Badge>}{question.suggestedSeconds && <Badge tone="info">建议 {question.suggestedSeconds} 秒</Badge>}</div>
         <h2 className="question-prompt">{question.promptEn}</h2>
         <div className="objective"><span>本轮目标 · {question.objective.difficulty}</span><p>{question.objective.reason}</p><small>{question.objective.tags.join(' · ')}</small></div>
         {question.referenceAnswer && session.mode === 'shadowing' && <details className="reference-answer"><summary>查看参考文本</summary><p>{question.referenceAnswer}</p></details>}
@@ -111,6 +123,7 @@ function QuestionPanel({ session, question, actionPending, onHint, onRetry, onNe
         {submit.isError && <InlineNotice tone="error"><strong>提交未确认</strong><p>{submit.error instanceof Error ? submit.error.message : '上传失败，请重试。'}</p><small>重试会沿用同一幂等键，避免重复创建作答。</small></InlineNotice>}
         <button className="button button-primary button-block submit-answer" type="button" disabled={!canSubmit || submit.isPending} onClick={() => submit.mutate()}>{submit.isPending ? '正在提交，请保持网络连接…' : question.round > 1 ? '提交重说回答' : '提交本题回答'}<Icon name="arrow" /></button>
       </>}
+      <div className="question-actions-extra"><button className="text-link" type="button" onClick={onSkip} disabled={actionPending}>跳过本题，进入下一题</button></div>
     </>
   );
 }

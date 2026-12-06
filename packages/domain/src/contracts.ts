@@ -50,7 +50,30 @@ export interface CurrentQuestionView {
   round: number;
   maxRounds: 1 | 2 | 3;
   primaryAction: PrimaryAction;
+  suggestedSeconds: number | null;
   hint?: string;
+}
+
+export interface TrainingEvidenceItem {
+  question: string;
+  attemptId?: string;
+  target?: string;
+  reasonZh?: string;
+}
+
+export interface TrainingSummary {
+  dayNo: number;
+  totalQuestions: number;
+  completedQuestions: number;
+  skippedQuestions: number;
+  incompleteQuestions: number;
+  rounds: number;
+  plannedMinutes: number;
+  actualMinutes: number;
+  stableEvidence: TrainingEvidenceItem[];
+  retestEvidence: TrainingEvidenceItem[];
+  nextPlan: string[];
+  generatedAt: string;
 }
 
 export interface SessionView {
@@ -59,11 +82,15 @@ export interface SessionView {
   mode: SessionMode;
   kind: SessionKind;
   status: 'active' | 'paused' | 'completed';
+  dayNo: number;
+  plannedMinutes: number;
   currentQuestion: CurrentQuestionView | null;
   completed: number;
+  skipped: number;
   total: number;
   assessor: string;
   coach: string;
+  summary: TrainingSummary | null;
 }
 
 export const scoresSchema = z.object({
@@ -131,6 +158,7 @@ export type CoachTurn = z.infer<typeof coachTurnSchema>;
 export interface CoachOutput extends CoachTurn {
   provider: string;
   fallback: boolean;
+  fallbackReason?: 'not_configured' | 'request_failed';
 }
 
 export interface AttemptView {
@@ -166,10 +194,23 @@ export const loginRequestSchema = z.object({
   username: z.string().trim().min(1).max(80),
   password: z.string().min(1).max(256),
 });
-export const createSessionRequestSchema = z.object({
-  mode: sessionModeSchema,
-  kind: sessionKindSchema.optional().default('training'),
+export const changePasswordRequestSchema = z.object({
+  currentPassword: z.string().min(1).max(256),
+  newPassword: z.string().min(8).max(256),
+}).refine((value) => value.newPassword !== value.currentPassword, {
+  message: 'New password must differ from the current password',
+  path: ['newPassword'],
 });
+export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;
+export const createSessionRequestSchema = z.object({
+  mode: sessionModeSchema.optional().default('daily_mix'),
+  kind: sessionKindSchema.optional().default('training'),
+  dayNo: z.number().int().min(1).max(365).optional(),
+  total: z.number().int().min(1).max(20).optional(),
+  plannedMinutes: z.number().int().min(5).max(180).optional(),
+  introSummary: z.string().trim().max(2000).optional(),
+});
+export type CreateSessionRequest = z.infer<typeof createSessionRequestSchema>;
 export const attemptFieldsSchema = z.object({
   sessionQuestionId: z.string().uuid(),
   clientAttemptId: z.string().trim().min(8).max(128),
@@ -182,8 +223,9 @@ export const attemptFieldsSchema = z.object({
   text: z.string().trim().max(5000).optional(),
 });
 export const sessionActionRequestSchema = z.object({
-  action: z.enum(['hint', 'retry', 'next']),
+  action: z.enum(['hint', 'retry', 'next', 'skip', 'finish']),
 });
+export type SessionActionType = z.infer<typeof sessionActionRequestSchema>['action'];
 export const transcriptRevisionSchema = z.object({
   revisedTranscript: z.string().trim().max(5000),
   suspectedMisjudgement: z.boolean(),
@@ -197,6 +239,17 @@ export const adminUserPatchSchema = z.object({
 }).refine((value) => value.status !== undefined || value.monthlyCapMinutes !== undefined, {
   message: 'At least one field is required',
 });
+export const adminUserPasswordSchema = z.object({
+  newPassword: z.string().min(8).max(256),
+});
+export const adminUserCreateSchema = z.object({
+  username: z.string().trim().min(1).max(80),
+  password: z.string().min(8).max(256),
+  displayName: z.string().trim().max(80).optional(),
+  role: roleSchema.default('user'),
+  monthlyCapMinutes: z.number().int().min(0).max(100000).optional(),
+});
+export type AdminUserCreateRequest = z.infer<typeof adminUserCreateSchema>;
 export const adminSettingsPatchSchema = z.object({
   globalMonthlyCapMinutes: z.number().int().min(0).max(1000000),
 });

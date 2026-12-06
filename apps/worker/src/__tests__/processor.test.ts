@@ -26,7 +26,7 @@ afterAll(async () => { await database.close(); });
 describe('embeddable job processor', () => {
   it('processes a text attempt to done without fake Azure billing and is idempotent', async () => {
     const user = (await store.userByUsername('demo'))!;
-    const session = await store.createSession(user.id, 'conversation', 'training', 'mock', 'template');
+    const session = await store.createSession(user.id, { mode: 'conversation', kind: 'training' }, 'mock', 'template');
     const created = await store.createAttempt({
       id: randomUUID(), userId: user.id, sessionId: session.id, sessionQuestionId: session.currentQuestion!.id,
       clientAttemptId: 'worker-idempotency-test', answerType: 'first_answer', hintRequested: false,
@@ -47,7 +47,7 @@ describe('embeddable job processor', () => {
 
   it('lets template errors create deduplicated review schedules', async () => {
     const user = (await store.userByUsername('demo'))!;
-    const session = await store.createSession(user.id, 'conversation', 'training', 'mock', 'template');
+    const session = await store.createSession(user.id, { mode: 'conversation', kind: 'training' }, 'mock', 'template');
     const created = await store.createAttempt({
       id: randomUUID(), userId: user.id, sessionId: session.id, sessionQuestionId: session.currentQuestion!.id,
       clientAttemptId: 'worker-review-test-key', answerType: 'first_answer', hintRequested: false,
@@ -71,7 +71,7 @@ describe('embeddable job processor', () => {
 
   it('transcodes real audio to 16 kHz mono PCM before mock assessment', async () => {
     const user = (await store.userByUsername('demo'))!;
-    const session = await store.createSession(user.id, 'conversation', 'training', 'mock', 'template');
+    const session = await store.createSession(user.id, { mode: 'conversation', kind: 'training' }, 'mock', 'template');
     const attemptId = randomUUID();
     const audioKey = `${user.id}/${attemptId}/source.wav`;
     await storage.put(audioKey, createSilentWav(), 'audio/wav');
@@ -95,7 +95,7 @@ describe('embeddable job processor', () => {
     };
     const quotaProcessor = new JobProcessor({ database, storage, assessor, coach: new TemplateCoach(), workerId: 'quota-test' });
     try {
-      const session = await store.createSession(user.id, 'conversation', 'training', 'azure', 'template');
+      const session = await store.createSession(user.id, { mode: 'conversation', kind: 'training' }, 'azure', 'template');
       const attemptId = randomUUID();
       const audioKey = `${user.id}/${attemptId}/source.wav`;
       await storage.put(audioKey, createSilentWav(), 'audio/wav');
@@ -123,7 +123,7 @@ describe('embeddable job processor', () => {
     };
     const quotaProcessor = new JobProcessor({ database, storage, assessor, coach: new TemplateCoach(), workerId: 'global-quota-test' });
     try {
-      const session = await store.createSession(user.id, 'conversation', 'training', 'azure', 'template');
+      const session = await store.createSession(user.id, { mode: 'conversation', kind: 'training' }, 'azure', 'template');
       const attemptId = randomUUID();
       const audioKey = `${user.id}/${attemptId}/source.wav`;
       await storage.put(audioKey, createSilentWav(), 'audio/wav');

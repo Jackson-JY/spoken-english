@@ -144,6 +144,126 @@ describe('authenticated voice loop API', () => {
   }, 10000);
 });
 
+describe('password change', () => {
+  it('rotates the password, keeps the current session and invalidates other sessions', async () => {
+    const original = await login('demo', 'Demo12345!');
+    const other = await login('demo', 'Demo12345!');
+    expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: other } })).statusCode).toBe(200);
+    try {
+      const changed = await app.inject({
+        method: 'PATCH', url: '/api/auth/password', headers: { cookie: original },
+        payload: { currentPassword: 'Demo12345!', newPassword: 'NewPass123!' },
+      });
+      expect(changed.statusCode).toBe(200);
+      expect(changed.json()).toEqual({ ok: true });
+      // current session stays valid, the other session is revoked
+      expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: original } })).statusCode).toBe(200);
+      expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: other } })).statusCode).toBe(401);
+      // old password no longer authenticates, new password does
+      expect((await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'demo', password: 'Demo12345!' } })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'demo', password: 'NewPass123!' } })).statusCode).toBe(200);
+      // wrong current password is rejected
+      const wrong = await app.inject({
+        method: 'PATCH', url: '/api/auth/password', headers: { cookie: original },
+        payload: { currentPassword: 'not-the-password', newPassword: 'Another123!' },
+      });
+      expect(wrong.statusCode).toBe(401);
+      expect(wrong.json().error.code).toBe('INVALID_CREDENTIALS');
+      // validation rejects a weak new password
+      const short = await app.inject({
+        method: 'PATCH', url: '/api/auth/password', headers: { cookie: original },
+        payload: { currentPassword: 'NewPass123!', newPassword: 'short' },
+      });
+      expect(short.statusCode).toBe(400);
+    } finally {
+      await app.inject({
+        method: 'PATCH', url: '/api/auth/password', headers: { cookie: original },
+        payload: { currentPassword: 'NewPass123!', newPassword: 'Demo12345!' },
+      });
+    }
+  });
+});
+
+describe('admin password reset', () => {
+  it('lets an administrator reset any user password and revokes that user sessions', async () => {
+    const adminCookie = await login('admin', 'ChangeMe123!');
+    const demoCookie = await login('demo', 'Demo12345!');
+    const me = await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: demoCookie } });
+    const demoId = me.json().user.id as string;
+    try {
+      const forbidden = await app.inject({
+        method: 'PATCH', url: `/api/admin/users/${demoId}/password`, headers: { cookie: demoCookie },
+        payload: { newPassword: 'ResetPass123!' },
+      });
+      expect(forbidden.statusCode).toBe(403);
+      const short = await app.inject({
+        method: 'PATCH', url: `/api/admin/users/${demoId}/password`, headers: { cookie: adminCookie },
+        payload: { newPassword: 'short' },
+      });
+      expect(short.statusCode).toBe(400);
+      const reset = await app.inject({
+        method: 'PATCH', url: `/api/admin/users/${demoId}/password`, headers: { cookie: adminCookie },
+        payload: { newPassword: 'ResetPass123!' },
+      });
+      expect(reset.statusCode).toBe(200);
+      expect(reset.json().user).toMatchObject({ id: demoId, username: 'demo' });
+      expect(reset.json().user).not.toHaveProperty('passwordHash');
+      // the user's existing sessions are revoked
+      expect((await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: demoCookie } })).statusCode).toBe(401);
+      // old password fails, the new password works
+      expect((await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'demo', password: 'Demo12345!' } })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'demo', password: 'ResetPass123!' } })).statusCode).toBe(200);
+    } finally {
+      await app.inject({
+        method: 'PATCH', url: `/api/admin/users/${demoId}/password`, headers: { cookie: adminCookie },
+        payload: { newPassword: 'Demo12345!' },
+      });
+    }
+  });
+});
+
+describe('admin user creation', () => {
+  it('lets an administrator create a user who can immediately log in', async () => {
+    const adminCookie = await login('admin', 'ChangeMe123!');
+    const demoCookie = await login('demo', 'Demo12345!');
+    const payload = { username: 'created-learner', password: 'CreatedPass123!', displayName: 'Created Learner', role: 'user', monthlyCapMinutes: 45 };
+    expect((await app.inject({ method: 'POST', url: '/api/admin/users', headers: { cookie: demoCookie }, payload })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: '/api/admin/users', headers: { cookie: adminCookie }, payload: { ...payload, password: 'short' } })).statusCode).toBe(400);
+    const created = await app.inject({ method: 'POST', url: '/api/admin/users', headers: { cookie: adminCookie }, payload });
+    expect(created.statusCode).toBe(201);
+    expect(created.json().user).toMatchObject({ username: 'created-learner', displayName: 'Created Learner', role: 'user', status: 'active', monthlyCapMinutes: 45 });
+    expect(created.json().user).not.toHaveProperty('passwordHash');
+    expect((await app.inject({ method: 'POST', url: '/api/admin/users', headers: { cookie: adminCookie }, payload })).statusCode).toBe(409);
+    const cookie = await login('created-learner', 'CreatedPass123!');
+    const me = await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } });
+    expect(me.json().user).toMatchObject({ username: 'created-learner', displayName: 'Created Learner' });
+  });
+});
+
+describe('day-based training plan', () => {
+  it('creates a configurable day plan and finishes early with a summary', async () => {
+    const cookie = await login('demo', 'Demo12345!');
+    const created = await app.inject({
+      method: 'POST', url: '/api/sessions', headers: { cookie },
+      payload: { mode: 'daily_mix', total: 3, plannedMinutes: 15 },
+    });
+    expect(created.statusCode).toBe(200);
+    const session = created.json().session;
+    expect(session).toMatchObject({ total: 3, plannedMinutes: 15, completed: 0, skipped: 0 });
+    expect(session.dayNo).toBeGreaterThan(0);
+    expect(session.currentQuestion.suggestedSeconds).toBeGreaterThan(0);
+    const finished = await app.inject({
+      method: 'POST', url: `/api/sessions/${session.id}/action`, headers: { cookie }, payload: { action: 'finish' },
+    });
+    expect(finished.statusCode).toBe(200);
+    expect(finished.json().session).toMatchObject({ status: 'completed', currentQuestion: null });
+    expect(finished.json().session.summary).toMatchObject({ totalQuestions: 3, plannedMinutes: 15, skippedQuestions: 0 });
+    expect((await app.inject({
+      method: 'POST', url: '/api/sessions', headers: { cookie }, payload: { total: 99 },
+    })).statusCode).toBe(400);
+  });
+});
+
 function createSilentWav(): Buffer {
   const dataSize = 32000;
   const buffer = Buffer.alloc(44 + dataSize);

@@ -51,8 +51,17 @@ export function AttemptPage() {
 }
 
 function ProviderLabels({ attempt }: { attempt: Attempt }) {
-  if (attempt.provider !== 'mock' && attempt.coach?.provider !== 'template') return null;
-  return <div className="provider-notices">{attempt.provider === 'mock' && <InlineNotice tone="warning"><strong>模拟结果，非 Azure 评分</strong><span>当前评估器为 mock，分数仅供流程验证，不计入 Azure 用量。</span></InlineNotice>}{attempt.coach?.provider === 'template' && <InlineNotice tone="info"><strong>模板反馈</strong><span>文本教练暂不可用或未配置，本页使用固定模板反馈。</span></InlineNotice>}</div>;
+  const coach = attempt.coach;
+  if (attempt.provider !== 'mock' && coach?.provider !== 'template') return null;
+  const coachNotice = coach?.provider !== 'template' ? null
+    : coach.fallbackReason === 'not_configured'
+      ? { tone: 'warning' as const, title: '文本教练未配置', message: '当前环境未配置智能文本教练，本页使用固定模板反馈。' }
+      : coach.fallbackReason === 'request_failed'
+        ? { tone: 'warning' as const, title: '智能反馈已降级', message: '本次文本教练调用失败或超时，已使用固定模板反馈，不影响继续训练。' }
+        : coach.fallback
+          ? { tone: 'info' as const, title: '模板反馈', message: '本次智能文本教练不可用，已使用固定模板反馈。' }
+          : { tone: 'info' as const, title: '模板反馈', message: '当前环境使用固定模板教练，未调用智能文本模型。' };
+  return <div className="provider-notices">{attempt.provider === 'mock' && <InlineNotice tone="warning"><strong>模拟结果，非 Azure 评分</strong><span>当前评估器为 mock，分数仅供流程验证，不计入 Azure 用量。</span></InlineNotice>}{coachNotice && <InlineNotice tone={coachNotice.tone}><strong>{coachNotice.title}</strong><span>{coachNotice.message}</span></InlineNotice>}</div>;
 }
 
 function ProcessingView({ attempt }: { attempt: Attempt }) {
