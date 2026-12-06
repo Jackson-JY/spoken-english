@@ -222,9 +222,20 @@ export const transcriptReviewSchema = z.object({
   original: z.string(),
   corrected: z.string(),
   corrections: z.array(transcriptCorrectionSchema).max(8),
-  note_zh: z.string().max(200),
+  note_zh: z.string().max(300),
+  topic_relevance: z.enum(['relevant', 'unclear', 'off_topic']).default('unclear'),
+  topic_note_zh: z.string().max(200).optional(),
 });
 export type TranscriptReview = z.infer<typeof transcriptReviewSchema>;
+
+export const scoreSummarySchema = z.object({
+  speech_overall: z.number().min(0).max(100).nullable(),
+  expression_score: z.number().min(0).max(100).nullable(),
+  final_overall: z.number().min(0).max(100).nullable(),
+  off_topic_penalty: z.number().min(0).max(100),
+  note_zh: z.string().max(300),
+});
+export type ScoreSummary = z.infer<typeof scoreSummarySchema>;
 
 export const dimensionAssessmentSchema = z.object({
   dimension: analysisDimensionSchema,
@@ -252,6 +263,7 @@ export const attemptAnalysisSchema = z.object({
   text_fluency: textFluencySchema,
   pronunciation: pronunciationAnalysisSchema,
   transcript_review: transcriptReviewSchema.optional(),
+  score_summary: scoreSummarySchema.optional(),
   communication: z.array(communicationCheckSchema).max(6),
   technical: z.object({
     notes: z.array(technicalNoteSchema).max(6),
@@ -275,7 +287,7 @@ export type AttemptAnalysis = z.infer<typeof attemptAnalysisSchema>;
 
 export const l1FeedbackSchema = z.object({
   overall_en: z.string().max(300),
-  overall_zh: z.string().max(300),
+  overall_zh: z.string().max(1000),
   dimensions: z.array(dimensionAssessmentSchema).max(4),
   positives: z.array(z.string()).max(3),
   key_errors: z.array(analysisErrorSchema).max(2),
@@ -511,11 +523,12 @@ export function reviewTranscript(input: {
   transcript: string;
   words: readonly WordTimingInput[];
   referenceAnswer?: string;
+  coverage?: ContentCoverage | null;
 }): TranscriptReview {
   const original = input.transcript.trim();
   const corrections: TranscriptCorrection[] = [];
   if (!original) {
-    return { original, corrected: original, corrections, note_zh: '没有可核对的识别文本。' };
+    return { original, corrected: original, corrections, note_zh: '没有可核对的识别文本。', topic_relevance: 'unclear' };
   }
   let corrected = original;
   let applied = 0;
@@ -562,7 +575,25 @@ export function reviewTranscript(input: {
     : skipped > 0
       ? `已核对识别结果，${skipped} 处疑似误听因发音偏差较大保留原样。`
       : '已结合题目与参考答案核对识别结果，未发现需要调整的误听。';
-  return { original, corrected, corrections: corrections.slice(0, 8), note_zh: note.slice(0, 200) };
+
+  const spoken = new Set((corrected.match(/[A-Za-z][A-Za-z'-]{2,}/g) ?? []).map(normalizeTranscriptToken));
+  const overlapCount = vocabulary.filter((word) => spoken.has(word)).length;
+  const overlapRatio = vocabulary.length > 0 ? overlapCount / vocabulary.length : null;
+  const hasCoverage = Boolean(input.coverage && input.coverage.total > 0);
+  const offByCoverage = Boolean(input.coverage && input.coverage.total >= 2 && input.coverage.covered === 0);
+  const offByKeywords = !hasCoverage && Boolean(overlapRatio !== null && vocabulary.length >= 4 && overlapRatio <= 0.08);
+  const offTopic = offByCoverage || offByKeywords;
+  const topicRelevance: TranscriptReview['topic_relevance'] = offTopic
+    ? 'off_topic'
+    : hasCoverage || overlapRatio !== null ? 'relevant' : 'unclear';
+  const topicNote = offTopic
+    ? '识别内容与本题参考答案或核心要点几乎无重合，可能为严重误听或答非所问，已按未完成内容处理。'
+    : undefined;
+  return {
+    original, corrected, corrections: corrections.slice(0, 8), note_zh: note.slice(0, 280),
+    topic_relevance: topicRelevance,
+    ...(topicNote ? { topic_note_zh: topicNote } : {}),
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -792,12 +823,46 @@ function completionAchieved(type: QuestionType, input: {
   }
 }
 
+function buildScoreSummary(
+  scores: ScoresInput | null,
+  dimensions: DimensionAssessment[],
+  review: TranscriptReview,
+): ScoreSummary | null {
+  const speech = typeof scores?.overall === 'number' ? Math.round(scores.overall) : null;
+  const expressionValues = dimensions
+    .filter((item) => item.dimension !== 'pronunciation' && item.dimension !== 'fluency')
+    .map((item) => item.score)
+    .filter((value): value is number => typeof value === 'number');
+  const expression = expressionValues.length > 0
+    ? Math.round(expressionValues.reduce((sum, value) => sum + value, 0) / expressionValues.length)
+    : null;
+  const offTopic = review.topic_relevance === 'off_topic';
+  const penalty = offTopic ? 15 : 0;
+  const base = speech !== null && expression !== null
+    ? Math.round(speech * 0.5 + expression * 0.5)
+    : speech ?? expression;
+  if (base === null) return null;
+  const notes: string[] = [];
+  if (speech !== null && expression !== null) {
+    notes.push(`综合得分 = 语音表现 ${speech} × 50% + 内容与表达 ${expression} × 50%。`);
+  } else if (speech !== null) {
+    notes.push('本次仅返回语音评测分，未计入内容与表达。');
+  } else {
+    notes.push('本次没有语音评测分，仅按内容与表达计算。');
+  }
+  if (offTopic) notes.push(`识别内容与题目相关性过低，已扣 ${penalty} 分。`);
+  return {
+    speech_overall: speech,
+    expression_score: expression,
+    final_overall: Math.max(0, Math.min(100, base - penalty)),
+    off_topic_penalty: penalty,
+    note_zh: notes.join(''),
+  };
+}
+
 export function buildAttemptAnalysis(input: BuildAnalysisInput): AttemptAnalysis {
   const textFluency = analyzeTextFluency(input.transcript);
   const pronunciation = analyzePronunciation(input.words, input.transcript);
-  const transcriptReview = reviewTranscript({
-    transcript: input.transcript, words: input.words, referenceAnswer: input.referenceAnswer,
-  });
   const history = input.errorHistory ?? {};
   const errors: AnalysisError[] = input.coach.errors.map((error) => {
     const fingerprint = errorFingerprint(error.type, error.correction);
@@ -821,6 +886,9 @@ export function buildAttemptAnalysis(input: BuildAnalysisInput): AttemptAnalysis
       points: coachAnalysis.content_points,
     }
     : null;
+  const transcriptReview = reviewTranscript({
+    transcript: input.transcript, words: input.words, referenceAnswer: input.referenceAnswer, coverage,
+  });
   const chunks = new Map<string, { chunk: string; meaning_zh?: string; level: number; used: boolean; note_zh?: string }>();
   for (const chunk of coachAnalysis?.chunks ?? []) {
     chunks.set(chunk.chunk.toLowerCase(), chunk);
@@ -863,6 +931,7 @@ export function buildAttemptAnalysis(input: BuildAnalysisInput): AttemptAnalysis
     text_fluency: textFluency,
     pronunciation,
     transcript_review: transcriptReview,
+    score_summary: buildScoreSummary(input.scores, dimensions, transcriptReview) ?? undefined,
     communication,
     technical: { notes: technicalNotes, followup_questions: followupQuestions },
     positives: coachAnalysis?.positives ?? [],
@@ -885,6 +954,14 @@ export function buildAttemptAnalysis(input: BuildAnalysisInput): AttemptAnalysis
 /** 用具体证据（词数、错误、发音低分词、亮点）生成中文整体评价，避免空泛的英文套话。 */
 export function composeOverallZh(analysis: AttemptAnalysis): string {
   const parts: string[] = [analysis.completion.reason_zh];
+  const scoreSummary = analysis.score_summary;
+  if (scoreSummary?.final_overall !== null && scoreSummary?.final_overall !== undefined) {
+    const breakdown = scoreSummary.speech_overall !== null && scoreSummary.expression_score !== null
+      ? `（语音 ${scoreSummary.speech_overall} / 内容与表达 ${scoreSummary.expression_score}）`
+      : '';
+    parts.push(`综合得分 ${scoreSummary.final_overall} 分${breakdown}。`);
+    if (scoreSummary.off_topic_penalty > 0) parts.push(`识别内容与题目相关性过低，已扣 ${scoreSummary.off_topic_penalty} 分。`);
+  }
   const text = analysis.text_fluency;
   if (text.word_count > 0) {
     const facts = [`共 ${text.word_count} 词`, `平均每句 ${text.avg_sentence_words} 词`];
@@ -909,8 +986,7 @@ export function composeOverallZh(analysis: AttemptAnalysis): string {
     const lowWords = analysis.pronunciation.low_score_words.slice(0, 3).map((item) => item.word);
     if (lowWords.length > 0) parts.push(`发音上可先跟读 ${lowWords.join('、')}。`);
   }
-  const summary = parts.join('');
-  return summary.length > 300 ? `${summary.slice(0, 298)}…` : summary;
+  return parts.join('');
 }
 
 export function buildL1Feedback(input: { ack: string; analysis: AttemptAnalysis }): L1Feedback {

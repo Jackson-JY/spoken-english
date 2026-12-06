@@ -251,4 +251,42 @@ describe('round comparison and L1 feedback', () => {
     expect(analysis.chunks[0]).toMatchObject({ chunk: 'follow up with', meaning_zh: '与……跟进' });
     expect(feedback.chunks[0]).toMatchObject({ chunk: 'follow up with', meaning_zh: '与……跟进' });
   });
+
+  it('marks off-topic recognition and deducts points from the final score', () => {
+    const analysis = buildAttemptAnalysis({
+      questionType: 'daily_conversation', round: 1,
+      transcript: 'The weather is nice and I like pizza very much.',
+      referenceAnswer: 'I usually take the subway to work because it is faster than driving.',
+      scores: { overall: 90, accuracy: 90, fluency: 90, completeness: 90 }, words: [], fluency: null,
+      coach: {
+        ...baseCoach,
+        analysis: {
+          content_points: [
+            { label_en: 'transportation', covered: false },
+            { label_en: 'reason', covered: false },
+            { label_en: 'comparison', covered: false },
+          ],
+        },
+      },
+      generatedAt: '2026-02-01T00:00:00.000Z',
+    });
+    expect(analysis.transcript_review?.topic_relevance).toBe('off_topic');
+    expect(analysis.score_summary?.off_topic_penalty).toBe(15);
+    expect(analysis.score_summary?.final_overall).toBeLessThan(90);
+    expect(analysis.transcript_review?.topic_note_zh).toContain('无重合');
+  });
+
+  it('keeps the overall review text complete instead of truncating it', () => {
+    const longPositive = '这是一个用于验证整体评价不会被截断的长表达，'.repeat(8);
+    const analysis = buildAttemptAnalysis({
+      questionType: 'daily_conversation', round: 1,
+      transcript: 'I usually take the subway to work because it is faster than driving in the city.',
+      scores: { overall: 80, accuracy: 82, fluency: 78, completeness: 80 }, words: [], fluency: null,
+      coach: { ...baseCoach, analysis: { positives: [longPositive.slice(0, 190), `${longPositive.slice(0, 190)}二`] } },
+      generatedAt: '2026-02-01T00:00:00.000Z',
+    });
+    const feedback = buildL1Feedback({ ack: 'Good effort.', analysis });
+    expect(feedback.overall_zh.length).toBeGreaterThan(300);
+    expect(feedback.overall_zh).not.toContain('…');
+  });
 });

@@ -95,6 +95,7 @@ export interface SessionView {
 
 export const scoresSchema = z.object({
   overall: z.number().min(0).max(100).nullable(),
+  speech: z.number().min(0).max(100).nullable().optional(),
   accuracy: z.number().min(0).max(100).nullable(),
   fluency: z.number().min(0).max(100).nullable(),
   completeness: z.number().min(0).max(100).nullable(),

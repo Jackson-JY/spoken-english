@@ -69,10 +69,9 @@ export class TemplateCoach implements CoachProvider {
       fluency_tip_zh: '先用短句把核心观点说完，再补充细节。',
       ...(errors[0]?.why_zh ? { rule_explanation_zh: errors[0].why_zh } : {}),
     };
-    const polished = request.referenceAnswer?.trim() || improved;
     const turn: CoachTurn = {
       ack: errors.length ? 'Your main idea is clear. Improve one precise point in the next answer.' : 'Your answer is clear and responds to the question.',
-      errors: errors.slice(0, 2), improved_answer_en: polished.slice(0, 1000) || 'No transcript was provided.',
+      errors: errors.slice(0, 2), improved_answer_en: improved.slice(0, 1000) || 'No transcript was provided.',
       ...(request.mode === 'conversation' ? { role_reply_en: 'Thank you for explaining that.' } : {}),
       ...(request.mode === 'interview' ? { star_feedback: { missing: /\b(result|outcome|recovered|improved|reduced|increased)\b/i.test(improved) ? [] : ['result'], pending_result: !/\b(result|outcome|recovered|improved|reduced|increased)\b/i.test(improved) } } : {}),
       next_action: errors.length ? 'reanswer_same_question' : 'next_question', mastery: errors.length ? 'shaky' : 'stable',
@@ -195,6 +194,18 @@ function normalizeAnalysis(raw: unknown): CoachAnalysis | undefined {
   return parsed.success && Object.keys(parsed.data).length > 0 ? parsed.data : undefined;
 }
 
+/** 参考答案只允许在原文上轻度润色；明显扩写时退回原文，避免生成超出用户表达的范文。 */
+function limitAnswerExpansion(candidate: string, transcript: string): string {
+  const cleaned = candidate.trim();
+  const source = transcript.trim();
+  if (!cleaned) return source.slice(0, 1000);
+  if (!source) return cleaned.slice(0, 1000);
+  const sourceWords = source.split(/\s+/).filter(Boolean).length;
+  const candidateWords = cleaned.split(/\s+/).filter(Boolean).length;
+  const maxWords = Math.max(sourceWords + 8, Math.round(sourceWords * 1.5));
+  return (candidateWords > maxWords ? source : cleaned).slice(0, 1000);
+}
+
 /** 模型常漂移字段名与枚举，先归一化再用 schema 校验，避免整段反馈被丢弃。 */
 function normalizeTurn(input: unknown, request: CoachRequest): unknown {
   if (!input || typeof input !== 'object') return input;
@@ -217,7 +228,7 @@ function normalizeTurn(input: unknown, request: CoachRequest): unknown {
   return {
     ack: asText(raw.ack) || asText(raw.summary) || '已收到这次回答，下面给出一个优先改进点。',
     errors,
-    improved_answer_en: asText(raw.improved_answer_en) || asText(request.referenceAnswer) || request.transcript.slice(0, 1000),
+    improved_answer_en: limitAnswerExpansion(asText(raw.improved_answer_en), request.transcript),
     ...(asText(raw.role_reply_en) ? { role_reply_en: asText(raw.role_reply_en) } : {}),
     ...(asText(raw.followup_question_en) ? { followup_question_en: asText(raw.followup_question_en) } : {}),
     ...(asText(raw.next_question_en) ? { next_question_en: asText(raw.next_question_en) } : {}),
@@ -254,7 +265,7 @@ export class OpenAICompatibleCoach implements CoachProvider {
           body: JSON.stringify({
             model: this.config.model, temperature: 0.2, response_format: { type: 'json_object' },
             messages: [
-              { role: 'system', content: 'You are an English speaking coach. Return one JSON object only. The server controls flow and objectives. Give at most two errors and exactly one next_action. Never invent interview results. Pronunciation evidence must be audio when assessment exists, otherwise unverified. improved_answer_en must be a complete, fluent, natural model answer in the first person that keeps the user meaning and directly answers the question; do not copy the transcript and do not just patch grammar. Also fill the analysis object: assess only the dimensions relevant to the question type, mark content points that were covered, list 2-4 genuinely reusable chunks with a Chinese translation in meaning_zh, state communication goals, and add technical notes plus likely follow-up interview questions when relevant.' },
+              { role: 'system', content: 'You are an English speaking coach. Return one JSON object only. The server controls flow and objectives. Give at most two errors and exactly one next_action. Never invent interview results. Pronunciation evidence must be audio when assessment exists, otherwise unverified. improved_answer_en must be a lightly polished version of the original answer: keep the same ideas, structure, length and level; fix grammar, word choice and flow only; do not add new information, examples, details or extra sentences, and do not turn it into a model essay. Also fill the analysis object: assess only the dimensions relevant to the question type, mark content points that were covered, list 2-4 genuinely reusable chunks with a Chinese translation in meaning_zh, state communication goals, and add technical notes plus likely follow-up interview questions when relevant.' },
               { role: 'user', content: JSON.stringify({
                 mode: request.mode, question_type: request.questionType, objective: request.objective, question: request.promptEn,
                 transcript: request.transcript, transcript_source: request.transcriptSource, has_audio_assessment: request.hasAudioAssessment,

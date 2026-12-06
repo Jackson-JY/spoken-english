@@ -516,10 +516,14 @@ export class Store {
         },
         errorHistory: await store.errorHistory(processing.attempt.user_id),
       });
+      const scoreSummary = analysis.score_summary;
+      const storedScores = input.scores && typeof scoreSummary?.final_overall === 'number'
+        ? { ...input.scores, speech: scoreSummary.speech_overall, overall: scoreSummary.final_overall }
+        : input.scores;
       await transaction.query(`update attempts set audio_ms = $1, eval_audio_ms = $2, raw_transcript = $3,
         scores = $4::jsonb, provider = $5, billing_status = $6, coach = $7::jsonb, analysis = $8::jsonb, eval_status = 'done',
         error_message = null, updated_at = now() where id = $9 and user_id = $10`, [
-        input.audioMs, input.evalAudioMs, input.rawTranscript, input.scores ?? null,
+        input.audioMs, input.evalAudioMs, input.rawTranscript, storedScores ?? null,
         input.provider, input.billingStatus, input.coach, analysis, input.attemptId, processing.attempt.user_id,
       ]);
       await transaction.query(`insert into attempt_evals(attempt_id, user_id, words, fluency, raw_result, azure_request_id)

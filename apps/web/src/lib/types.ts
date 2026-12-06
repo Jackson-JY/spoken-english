@@ -87,6 +87,7 @@ export interface SessionView {
 
 export interface ScoreSet {
   overall: number | null;
+  speech?: number | null;
   accuracy: number | null;
   fluency: number | null;
   completeness: number | null;
@@ -219,6 +220,16 @@ export interface TranscriptReview {
   corrected: string;
   corrections: Array<{ heard: string; corrected: string; reason_zh: string; applied: boolean }>;
   note_zh: string;
+  topic_relevance: 'relevant' | 'unclear' | 'off_topic';
+  topic_note_zh?: string;
+}
+
+export interface ScoreSummary {
+  speech_overall: number | null;
+  expression_score: number | null;
+  final_overall: number | null;
+  off_topic_penalty: number;
+  note_zh: string;
 }
 
 export interface AttemptAnalysis {
@@ -231,6 +242,7 @@ export interface AttemptAnalysis {
   text_fluency: TextFluency;
   pronunciation: PronunciationAnalysis;
   transcript_review?: TranscriptReview;
+  score_summary?: ScoreSummary;
   communication: CommunicationCheck[];
   technical: { notes: TechnicalNote[]; followup_questions: string[] };
   positives: string[];

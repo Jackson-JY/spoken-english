@@ -238,6 +238,11 @@ code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size
 .score-details > div:not(.fluency-facts) { display: flex; justify-content: space-between; align-items: center; min-height: 48px; border-bottom: 1px solid var(--neutral-200); }
 .score-details > div > strong { font-size: 21px; }
 .score-details .fluency-facts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 12px 20px; padding-top: 16px; }
+.score-details > .score-breakdown { grid-column: 1 / -1; justify-content: flex-start; gap: 24px; border-bottom: 0; }
+.score-breakdown span { color: var(--neutral-500); font-size: 13px; }
+.score-breakdown strong { color: var(--neutral-800); }
+.score-breakdown .score-deduct strong { color: var(--error); }
+.score-note { grid-column: 1 / -1; color: var(--neutral-500); font-size: 13px; line-height: 1.7; margin: 0; }
 .fluency-facts span { color: var(--neutral-500); font-size: 13px; }
 .fluency-facts strong { color: var(--neutral-800); }
 .feedback-card > p { line-height: 1.8; margin: 0; }

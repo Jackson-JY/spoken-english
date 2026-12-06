@@ -67,15 +67,14 @@ function ProviderLabels({ attempt }: { attempt: Attempt }) {
 function ProcessingView({ attempt }: { attempt: Attempt }) {
   const currentStage = attempt.status;
   const steps = [
-    { id: 'uploaded', title: '提交已接收', description: '服务端已接受本次作答，幂等键防止重复提交。' },
-    { id: 'transcode', title: '音频转码与识别', description: '语音将转换为评测所需格式并生成原始转写。' },
-    { id: 'assess', title: '发音与流利度评估', description: '分析发音、语速、停顿与完整度。' },
-    { id: 'coach', title: '生成内容反馈', description: '整理纠错建议与下一轮练习重点。' },
+    { id: 'uploaded', title: '提交已接收', description: '服务端已接受录音，正在进入处理队列。' },
+    { id: 'process', title: '转码、识别并生成反馈', description: '音频识别耗时最长；评估与反馈会在识别完成后自动完成。' },
   ];
-  const stageOrder = ['queued', 'uploaded', 'transcode', 'transcoding', 'transcribe', 'transcribing', 'assess', 'assessing', 'coach', 'coaching'];
-  const currentIndex = Math.max(0, stageOrder.indexOf(currentStage));
   const rank = currentStage === 'queued' ? 0 : 1;
-  return <><section className="card processing-card"><div className="processing-heading"><span className="spinner" /><div><Badge tone="info">{attempt.status === 'queued' ? '排队中' : '处理中'}</Badge><h2>{stageNames[currentStage] ?? '正在处理'}</h2></div></div><div className="processing-steps">{steps.map((step, index) => <div key={step.id} className={`processing-step ${index < rank ? 'done' : index === rank ? 'current' : ''}`}><span className="step-dot">{index < rank ? <Icon name="check" size={14} /> : index + 1}</span><div><strong>{step.title}</strong><p>{step.description}</p></div></div>)}</div><small>阶段编号 {currentIndex + 1} · 即使实时事件断开，轮询仍会继续。</small></section>{attempt.rawTranscript && <section className="card"><div className="section-heading"><h2>原始转写已就绪</h2><Badge>可先看</Badge></div><p className="transcript-text">{attempt.rawTranscript}</p></section>}</>;
+  const detail = ['assess', 'assessing', 'coach', 'coaching'].includes(currentStage)
+    ? '识别已完成，正在整理发音与表达反馈…'
+    : '音频转码与识别通常需要 10–30 秒，请保持页面开启。';
+  return <><section className="card processing-card"><div className="processing-heading"><span className="spinner" /><div><Badge tone="info">{attempt.status === 'queued' ? '排队中' : '处理中'}</Badge><h2>{stageNames[currentStage] ?? '正在处理'}</h2></div></div><div className="processing-steps">{steps.map((step, index) => <div key={step.id} className={`processing-step ${index < rank ? 'done' : index === rank ? 'current' : ''}`}><span className="step-dot">{index < rank ? <Icon name="check" size={14} /> : index + 1}</span><div><strong>{step.title}</strong><p>{step.description}</p></div></div>)}</div><small>{detail} 即使实时事件断开，轮询仍会继续。</small></section>{attempt.rawTranscript && <section className="card"><div className="section-heading"><h2>原始转写已就绪</h2><Badge>可先看</Badge></div><p className="transcript-text">{attempt.rawTranscript}</p></section>}</>;
 }
 
 function FailedView({ attempt, session, sessionId, pending, onAction }: { attempt: Attempt; session?: SessionView; sessionId: string; pending: boolean; onAction: (type: 'retry' | 'next') => void }) {
@@ -152,8 +151,15 @@ const dimensionLabels: Record<string, string> = {
 function ScoreCard({ attempt }: { attempt: Attempt }) {
   const scores = attempt.scores;
   if (!scores) return <InlineNotice tone="info">本轮暂未返回分项分数，请查看文字反馈。</InlineNotice>;
+  const summary = attempt.analysis?.score_summary;
+  const overall = summary?.final_overall ?? scores.overall;
+  const speech = summary ? summary.speech_overall : scores.speech ?? scores.overall;
   const metrics = [{ label: '发音', value: scores.accuracy }, { label: '流利度', value: scores.fluency }, { label: '内容完整度', value: scores.completeness }, { label: '韵律', value: scores.prosody }].filter((metric) => typeof metric.value === 'number');
-  return <section className="card score-card"><div className="overall-score"><span>整体得分</span><strong>{typeof scores.overall === 'number' ? Math.round(scores.overall) : '—'}</strong><small>满分 100</small></div><div className="score-details">{metrics.map((metric) => <div key={metric.label}><span>{metric.label}</span><strong>{Math.round(metric.value ?? 0)}</strong></div>)}{attempt.fluency && <div className="fluency-facts"><span>语速 <strong>{attempt.fluency.wpm}</strong> wpm</span><span>有效语速 <strong>{attempt.fluency.articulationWpm}</strong> wpm</span><span>停顿 <strong>{attempt.fluency.pauseCount}</strong> 次</span><span>最长停顿 <strong>{attempt.fluency.longestPauseMs}</strong> ms</span><span>填充词 <strong>{attempt.fluency.fillerCount}</strong> 个</span></div>}</div></section>;
+  return <section className="card score-card">
+    <div className="overall-score"><span>{summary ? '综合得分' : '语音得分'}</span><strong>{typeof overall === 'number' ? Math.round(overall) : '—'}</strong><small>{summary ? '语音 50% + 内容表达 50%' : '语音评测原始分'}</small></div>
+    <div className="score-details">{metrics.map((metric) => <div key={metric.label}><span>{metric.label}</span><strong>{Math.round(metric.value ?? 0)}</strong></div>)}{summary && <div className="score-breakdown">{typeof speech === 'number' && <span>语音 <strong>{Math.round(speech)}</strong></span>}{typeof summary.expression_score === 'number' && <span>内容与表达 <strong>{summary.expression_score}</strong></span>}{summary.off_topic_penalty > 0 && <span className="score-deduct">相关性扣分 <strong>-{summary.off_topic_penalty}</strong></span>}</div>}{attempt.fluency && <div className="fluency-facts"><span>语速 <strong>{attempt.fluency.wpm}</strong> wpm</span><span>有效语速 <strong>{attempt.fluency.articulationWpm}</strong> wpm</span><span>停顿 <strong>{attempt.fluency.pauseCount}</strong> 次</span><span>最长停顿 <strong>{attempt.fluency.longestPauseMs}</strong> ms</span><span>填充词 <strong>{attempt.fluency.fillerCount}</strong> 个</span></div>}</div>
+    <p className="score-note">{summary?.note_zh ?? '该分数来自语音评测（发音、流利度、完整度），不含语法与内容质量；请看下方维度表现。'}</p>
+  </section>;
 }
 
 function CorrectionRow({ correction, index }: { correction: Correction; index: number }) {
@@ -174,6 +180,7 @@ function PlaybackAndTranscript({ attempt }: { attempt: Attempt }) {
     {(attempt.audioUrl || attempt.words?.length) && <section className="card playback-card"><div className="section-heading"><div><span className="eyebrow">回听定位</span><h2>原音频与词级时间戳</h2></div>{typeof attempt.audioMs === 'number' && <Badge><Icon name="clock" size={14} />{formatDuration(attempt.audioMs)}</Badge>}</div>{attempt.audioUrl ? <audio ref={audioRef} className="audio-player" src={attempt.audioUrl} controls preload="none">你的浏览器不支持音频播放。</audio> : <InlineNotice tone="info">当前作答没有可回听音频。</InlineNotice>}{attempt.words?.length ? <div className="word-list" aria-label="点击单词跳转音频">{attempt.words.map((word, index) => <button type="button" key={`${word.w}-${word.startMs}-${index}`} className={`word-button ${word.errorType && word.errorType !== 'None' ? 'has-error' : ''}`} onClick={() => seek(word.startMs)} disabled={!attempt.audioUrl} title={`${formatDuration(word.startMs)}${word.errorType ? ` · ${word.errorType}` : ''}${typeof word.accuracy === 'number' ? ` · 准确度 ${word.accuracy}` : ''}`}>{word.w}{typeof word.accuracy === 'number' && <small>{Math.round(word.accuracy)}</small>}</button>)}</div> : <p className="muted">本次结果未提供词级时间戳。</p>}</section>}
     <section className="card transcript-card">
       <div className="section-heading"><div><span className="eyebrow">识别文本核对</span><h2>系统识别内容</h2></div><Badge tone="info">只读</Badge></div>
+      {review?.topic_relevance === 'off_topic' && <InlineNotice tone="warning"><strong>识别内容可能偏离题目</strong><span>{review.topic_note_zh ?? '内容与本题相关性较低，已按未完成内容处理并扣分。'}</span></InlineNotice>}
       {transcript ? <p className="transcript-text">{transcript}</p> : <p className="muted">服务端未返回识别文本。</p>}
       <p className="form-hint">{review?.note_zh ?? '本次未包含自动核对结果，展示原始识别文本。'}</p>
     </section>
