@@ -184,33 +184,37 @@ code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size
 .diagnostic-banner p { color: var(--neutral-600); margin: 0; }
 .diagnostic-banner .button { align-self: center; }
 
-.session-progress-label { display: flex; justify-content: space-between; color: var(--neutral-500); font-size: 12px; margin-bottom: 6px; }
-.session-page > .progress { margin-bottom: 12px; }
+.session-progress-label { display: flex; justify-content: space-between; color: var(--neutral-500); font-size: 12px; margin-bottom: 4px; }
+.session-page > .progress { margin-bottom: 10px; }
 .question-card { padding: 14px; }
 .question-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.question-prompt { font-size: clamp(20px, 5.4vw, 27px); line-height: 1.35; margin: 12px 0; letter-spacing: -.018em; }
+.question-prompt { font-size: clamp(20px, 5.4vw, 27px); line-height: 1.35; margin: 10px 0; letter-spacing: -.018em; }
 .objective { border-top: 1px solid var(--neutral-200); padding-top: 10px; }
 .objective span { color: var(--neutral-500); font-size: 12px; font-weight: 700; }
 .objective p { margin: 3px 0 0; color: var(--neutral-600); }
 .objective small { font-size: 11px; }
+/* 移动端一屏：仅保留本轮目标与重点考察，次要说明收起 */
+.objective p:not(.focus-line), .objective small { display: none; }
+.objective .focus-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.question-actions-extra { display: none; }
 .reference-answer, .raw-transcript { margin-top: 14px; border-radius: var(--radius-md); background: var(--neutral-50); padding: 10px 13px; }
 .reference-answer summary, .raw-transcript summary { min-height: 32px; cursor: pointer; color: var(--primary-700); font-weight: 650; }
 .reference-answer p, .raw-transcript p { margin: 10px 0 0; }
-.answer-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin: 12px 0 10px; border-radius: var(--radius-md); background: var(--neutral-100); }
+.answer-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin: 10px 0 8px; border-radius: var(--radius-md); background: var(--neutral-100); }
 .answer-tabs button { min-height: 42px; padding: 8px; border: 0; border-radius: 7px; background: transparent; color: var(--neutral-500); display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; }
 .answer-tabs button.active { background: var(--neutral-0); color: var(--primary-700); box-shadow: 0 1px 4px rgba(21,27,26,.08); font-weight: 700; }
 .recorder-card { text-align: center; padding: 14px; }
 .recording-status { display: flex; justify-content: space-between; gap: 12px; color: var(--neutral-500); font-size: 12px; }
 .recording-status strong { font-variant-numeric: tabular-nums; color: var(--neutral-700); }
-.level-meter { height: 52px; display: flex; align-items: center; justify-content: center; gap: 4px; margin: 4px 0; overflow: hidden; }
-.level-meter i { display: block; width: 4px; max-height: 44px; min-height: 4px; border-radius: 999px; background: var(--primary-400); transition: height .08s linear; }
+.level-meter { height: 48px; display: flex; align-items: center; justify-content: center; gap: 4px; margin: 4px 0; overflow: hidden; }
+.level-meter i { display: block; width: 4px; max-height: 40px; min-height: 4px; border-radius: 999px; background: var(--primary-400); transition: height .08s linear; }
 .record-button { width: 72px; height: 72px; border-radius: 50%; border: 6px solid var(--primary-100); background: var(--primary-600); color: var(--neutral-0); display: grid; place-items: center; margin: 4px auto; }
 .record-button:hover:not(:disabled) { background: var(--primary-700); }
 .record-button.recording { background: var(--error); border-color: #f8dedb; animation: pulse 1.5s ease-in-out infinite; }
 .record-caption { color: var(--neutral-500); font-size: 12px; margin: 6px 0 0; }
 .recording-preview audio, .audio-player { width: 100%; min-height: 44px; margin: 10px 0; }
 .recording-preview .text-link { display: flex; margin: 0 auto; }
-.submit-answer { margin-top: 10px; }
+.submit-answer { margin-top: 8px; position: sticky; bottom: calc(66px + env(safe-area-inset-bottom)); z-index: 20; width: 100%; box-shadow: 0 -6px 16px rgba(21,27,26,.08); }
 .hint-button { margin-top: 10px; flex-wrap: wrap; }
 .hint-button small { flex-basis: 100%; font-size: 11px; }
 .next-question-panel, .completion-card { text-align: center; padding: 28px 20px; }
@@ -416,6 +420,12 @@ td code { white-space: nowrap; }
   .record-button { width: 88px; height: 88px; border-width: 8px; margin: 8px auto; }
   .level-meter { height: 74px; margin: 8px 0; }
   .level-meter i { max-height: 64px; }
+  /* 桌面端恢复被移动端收起的次要信息 */
+  .objective p:not(.focus-line) { display: block; }
+  .objective small { display: inline; }
+  .objective .focus-line { display: block; -webkit-line-clamp: unset; overflow: visible; }
+  .question-actions-extra { display: block; }
+  .submit-answer { position: static; bottom: auto; width: auto; z-index: auto; box-shadow: none; }
 }
 
 @media (min-width: 820px) {
@@ -449,27 +459,26 @@ td code { white-space: nowrap; }
 
 /* 短屏手机：进一步压缩答题页，尽量保证一题一屏 */
 @media (max-height: 700px) {
-  .user-topbar { height: 48px; }
-  .user-main { padding: 10px 14px 74px; }
-  .bottom-nav { height: calc(54px + env(safe-area-inset-bottom)); }
+  .user-topbar { height: 46px; }
+  .user-main { padding: 10px 14px 70px; }
+  .bottom-nav { height: calc(50px + env(safe-area-inset-bottom)); }
   .nav-item { min-height: 44px; }
   .page-heading { margin: 0 0 10px; gap: 6px; }
   .page-heading h1 { font-size: clamp(20px, 5vw, 26px); }
-  .page-heading p { font-size: 12px; }
+  .page-heading p { display: none; }
   .session-page > .progress { margin-bottom: 8px; }
   .card { margin-bottom: 8px; }
-  .question-card { padding: 12px; }
-  .question-prompt { font-size: clamp(18px, 5vw, 23px); margin: 8px 0; line-height: 1.32; }
+  .question-card { padding: 10px; }
+  .question-prompt { font-size: clamp(18px, 5vw, 23px); margin: 6px 0; line-height: 1.32; }
   .objective { padding-top: 8px; }
-  .objective p:not(.focus-line), .objective small { display: none; }
-  .answer-tabs { margin: 8px 0; }
-  .answer-tabs button { min-height: 40px; }
-  .recorder-card { padding: 12px; }
-  .level-meter { height: 42px; }
-  .level-meter i { max-height: 36px; }
-  .record-button { width: 64px; height: 64px; border-width: 6px; }
+  .answer-tabs { margin: 6px 0; }
+  .answer-tabs button { min-height: 38px; }
+  .recorder-card { padding: 10px; }
+  .level-meter { height: 38px; }
+  .level-meter i { max-height: 32px; }
+  .record-button { width: 60px; height: 60px; border-width: 6px; }
   .record-caption { margin-top: 4px; }
-  .submit-answer { margin-top: 8px; }
+  .submit-answer { margin-top: 6px; bottom: calc(56px + env(safe-area-inset-bottom)); }
 }
 
 @media (prefers-reduced-motion: reduce) {
