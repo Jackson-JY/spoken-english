@@ -89,7 +89,9 @@ export class AzureSpeechAssessor implements Assessor {
     const transcripts: string[] = [];
     const words: WordTiming[] = [];
     const rawResults: unknown[] = [];
-    let latestScores: Scores | null = null;
+    // 连续识别会按长停顿把音频切成多段，每段各返回一份评分。
+    // 只保留最后一段会把整段作答判成末尾那句，因此这里按每段词数加权聚合成整段成绩。
+    const weighted = new Map<keyof Scores, { total: number; weight: number }>();
     let lastRequestId: string | undefined;
     let terminalError: AssessmentError | undefined;
     const timeoutMs = Math.min(300000, Math.max(30000, request.audioMs * 3));
@@ -116,11 +118,15 @@ export class AzureSpeechAssessor implements Assessor {
           const best = Array.isArray(parsed.NBest) ? parsed.NBest[0] as Record<string, unknown> : undefined;
           if (best) {
             const assessment = best.PronunciationAssessment as Record<string, number | undefined> | undefined;
-            if (assessment) latestScores = {
-              overall: numberOrNull(assessment.PronScore), accuracy: numberOrNull(assessment.AccuracyScore),
-              fluency: numberOrNull(assessment.FluencyScore), completeness: numberOrNull(assessment.CompletenessScore),
-              ...(assessment.ProsodyScore === undefined ? {} : { prosody: numberOrNull(assessment.ProsodyScore) }),
-            };
+            const segmentWords = Array.isArray(best.Words) ? best.Words.length : 0;
+            const weight = Math.max(1, segmentWords);
+            if (assessment) {
+              accumulate(weighted, 'overall', assessment.PronScore, weight);
+              accumulate(weighted, 'accuracy', assessment.AccuracyScore, weight);
+              accumulate(weighted, 'fluency', assessment.FluencyScore, weight);
+              accumulate(weighted, 'completeness', assessment.CompletenessScore, weight);
+              accumulate(weighted, 'prosody', assessment.ProsodyScore, weight);
+            }
             for (const word of (Array.isArray(best.Words) ? best.Words : []) as AzureJsonWord[]) {
               words.push({
                 w: word.Word ?? '', startMs: Math.round((word.Offset ?? 0) / 10000), durMs: Math.round((word.Duration ?? 0) / 10000),
@@ -150,7 +156,7 @@ export class AzureSpeechAssessor implements Assessor {
     }
     if (terminalError) throw terminalError;
     return {
-      rawTranscript: transcripts.join(' ').trim(), scores: latestScores, words,
+      rawTranscript: transcripts.join(' ').trim(), scores: aggregateScores(weighted, request.mode), words,
       provider: 'azure', billingStatus: 'billable', rawResult: rawResults,
       ...(lastRequestId ? { azureRequestId: lastRequestId } : {}),
     };
@@ -169,4 +175,36 @@ export function createAssessor(environment: NodeJS.ProcessEnv = process.env): As
 
 function numberOrNull(value: number | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function accumulate(
+  weighted: Map<keyof Scores, { total: number; weight: number }>,
+  key: keyof Scores,
+  value: number | undefined,
+  weight: number,
+): void {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return;
+  const bucket = weighted.get(key) ?? { total: 0, weight: 0 };
+  bucket.total += value * weight;
+  bucket.weight += weight;
+  weighted.set(key, bucket);
+}
+
+function aggregateScores(
+  weighted: Map<keyof Scores, { total: number; weight: number }>,
+  mode: SessionMode,
+): Scores | null {
+  if (weighted.size === 0) return null;
+  const average = (key: keyof Scores): number | null => {
+    const bucket = weighted.get(key);
+    return bucket && bucket.weight > 0 ? Math.round((bucket.total / bucket.weight) * 10) / 10 : null;
+  };
+  return {
+    overall: average('overall'),
+    accuracy: average('accuracy'),
+    fluency: average('fluency'),
+    // 非跟读模式没有参考文本，CompletenessScore 恒为 100，不能当内容完整度使用。
+    completeness: mode === 'shadowing' ? average('completeness') : null,
+    ...(weighted.has('prosody') ? { prosody: average('prosody') } : {}),
+  };
 }
