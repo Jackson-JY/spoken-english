@@ -528,6 +528,59 @@ function closestReferenceWord(token: string, vocabulary: readonly string[]): str
   return best && !tied && bestDistance <= maxDistance ? best : undefined;
 }
 
+/** LLM 给出的校正文本是否可信：长度与用词与原文足够接近，排除整段改写/凭空扩写。 */
+function isPlausibleCorrection(candidate: string, original: string): boolean {
+  const a = candidate.trim();
+  const b = original.trim();
+  if (!a || !b) return false;
+  const tokens = (s: string) => s.toLowerCase().replace(/[^a-z0-9']/g, ' ').split(/\s+/).filter(Boolean);
+  const A = tokens(a);
+  const B = tokens(b);
+  if (A.length < 2 || B.length < 2) return false;
+  const ratio = A.length / B.length;
+  if (ratio < 0.55 || ratio > 1.7) return false;
+  const setA = new Set(A);
+  const setB = new Set(B);
+  let inter = 0;
+  for (const w of setA) if (setB.has(w)) inter += 1;
+  const union = new Set([...setA, ...setB]).size;
+  const jaccard = union ? inter / union : 0;
+  return jaccard >= 0.3;
+}
+
+/** 基于 LCS 的词级 diff，只输出“替换”对（heard→corrected），用于透明展示自动校正。 */
+function diffTranscriptPairs(original: string, corrected: string): Array<{ heard: string; corrected: string }> {
+  const tokens = (s: string) => s.toLowerCase().replace(/[^a-z0-9']/g, ' ').split(/\s+/).filter(Boolean);
+  const A = tokens(original);
+  const B = tokens(corrected);
+  const n = A.length;
+  const m = B.length;
+  if (n === 0 || m === 0) return [];
+  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i -= 1) {
+    for (let j = m - 1; j >= 0; j -= 1) {
+      dp[i]![j] = A[i] === B[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+    }
+  }
+  const out: Array<{ heard: string; corrected: string }> = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (A[i] === B[j]) { i += 1; j += 1; continue; }
+    let di = i;
+    let dj = j;
+    while (di < n && dj < m && A[di] !== B[dj]) {
+      if (dp[di + 1]![dj]! >= dp[di]![dj + 1]!) di += 1; else dj += 1;
+    }
+    const heard = A.slice(i, di).join(' ');
+    const correctedPart = B.slice(j, dj).join(' ');
+    if (heard && correctedPart && heard !== correctedPart) out.push({ heard, corrected: correctedPart });
+    i = di;
+    j = dj;
+  }
+  return out.slice(0, 8);
+}
+
 /**
  * 结合题目参考答案与词级发音准确度核对语音识别结果。
  * 发音准确度过低说明可能确实是发音偏差，保留原文不做“纠正”。
@@ -537,13 +590,16 @@ export function reviewTranscript(input: {
   words: readonly WordTimingInput[];
   referenceAnswer?: string;
   coverage?: ContentCoverage | null;
+  llmCorrected?: string;
 }): TranscriptReview {
   const original = input.transcript.trim();
   const corrections: TranscriptCorrection[] = [];
   if (!original) {
     return { original, corrected: original, corrections, note_zh: '没有可核对的识别文本。', topic_relevance: 'unclear' };
   }
-  let corrected = original;
+  const llmCandidate = input.llmCorrected?.trim();
+  const llmOk = Boolean(llmCandidate) && llmCandidate !== original && isPlausibleCorrection(llmCandidate!, original);
+  let corrected = llmOk ? llmCandidate! : original;
   let applied = 0;
 
   for (const term of SUSPECTED_TERMS) {
@@ -582,12 +638,21 @@ export function reviewTranscript(input: {
     }
   }
 
+  if (llmOk) {
+    for (const pair of diffTranscriptPairs(original, corrected)) {
+      if (corrections.length >= 8) break;
+      corrections.push({ heard: pair.heard, corrected: pair.corrected, reason_zh: 'AI 按语境校正疑似语音识别误听。', applied: true });
+    }
+  }
+
   const skipped = corrections.filter((item) => !item.applied).length;
-  const note = applied > 0
-    ? `已结合题目与参考答案核对识别结果，自动校正 ${applied} 处疑似误听${skipped > 0 ? `，${skipped} 处因发音偏差较大保留原样` : ''}。`
-    : skipped > 0
-      ? `已核对识别结果，${skipped} 处疑似误听因发音偏差较大保留原样。`
-      : '已结合题目与参考答案核对识别结果，未发现需要调整的误听。';
+  const note = llmOk
+    ? `已由 AI 按语境校对识别文本，修正不通顺的疑似误听${applied > 0 ? `，并结合题目核对调整 ${applied} 处` : ''}${skipped > 0 ? `；${skipped} 处因发音偏差较大保留原样` : ''}。`
+    : applied > 0
+      ? `已结合题目与参考答案核对识别结果，自动校正 ${applied} 处疑似误听${skipped > 0 ? `，${skipped} 处因发音偏差较大保留原样` : ''}。`
+      : skipped > 0
+        ? `已核对识别结果，${skipped} 处疑似误听因发音偏差较大保留原样。`
+        : '已结合题目与参考答案核对识别结果，未发现需要调整的误听。';
 
   const spoken = new Set((corrected.match(/[A-Za-z][A-Za-z'-]{2,}/g) ?? []).map(normalizeTranscriptToken));
   const overlapCount = vocabulary.filter((word) => spoken.has(word)).length;
@@ -663,6 +728,7 @@ export interface BuildAnalysisInput {
     ack: string;
     errors: readonly CoachErrorInput[];
     improved_answer_en: string;
+    corrected_transcript?: string;
     analysis?: CoachAnalysis | null;
   };
   errorHistory?: Record<string, ErrorHistoryEntry>;
@@ -875,8 +941,6 @@ function buildScoreSummary(
 }
 
 export function buildAttemptAnalysis(input: BuildAnalysisInput): AttemptAnalysis {
-  const textFluency = analyzeTextFluency(input.transcript);
-  const pronunciation = analyzePronunciation(input.words, input.transcript);
   const history = input.errorHistory ?? {};
   const errors: AnalysisError[] = input.coach.errors.map((error) => {
     const fingerprint = errorFingerprint(error.type, error.correction);
@@ -902,7 +966,12 @@ export function buildAttemptAnalysis(input: BuildAnalysisInput): AttemptAnalysis
     : null;
   const transcriptReview = reviewTranscript({
     transcript: input.transcript, words: input.words, referenceAnswer: input.referenceAnswer, coverage,
+    llmCorrected: input.coach.corrected_transcript,
   });
+  // 下游文本分析以校正后的文本为准，避免把 ASR 误听当成用户的真实表达。
+  const displayTranscript = transcriptReview.corrected || input.transcript;
+  const textFluency = analyzeTextFluency(displayTranscript);
+  const pronunciation = analyzePronunciation(input.words, displayTranscript);
   const chunks = new Map<string, { chunk: string; meaning_zh?: string; level: number; used: boolean; note_zh?: string }>();
   for (const chunk of coachAnalysis?.chunks ?? []) {
     chunks.set(chunk.chunk.toLowerCase(), chunk);

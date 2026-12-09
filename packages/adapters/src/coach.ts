@@ -72,6 +72,7 @@ export class TemplateCoach implements CoachProvider {
     const turn: CoachTurn = {
       ack: errors.length ? 'Your main idea is clear. Improve one precise point in the next answer.' : 'Your answer is clear and responds to the question.',
       errors: errors.slice(0, 2), improved_answer_en: improved.slice(0, 1000) || 'No transcript was provided.',
+      corrected_transcript: request.transcript.trim(),
       ...(request.mode === 'conversation' ? { role_reply_en: 'Thank you for explaining that.' } : {}),
       ...(request.mode === 'interview' ? { star_feedback: { missing: /\b(result|outcome|recovered|improved|reduced|increased)\b/i.test(improved) ? [] : ['result'], pending_result: !/\b(result|outcome|recovered|improved|reduced|increased)\b/i.test(improved) } } : {}),
       next_action: errors.length ? 'reanswer_same_question' : 'next_question', mastery: errors.length ? 'shaky' : 'stable',
@@ -206,6 +207,29 @@ function limitAnswerExpansion(candidate: string, transcript: string): string {
   return (candidateWords > maxWords ? source : cleaned).slice(0, 1000);
 }
 
+/**
+ * 校正识别文本的护栏：只接受与原文长度/用词接近的 proofread 版本，
+ * 防止模型把用户回答改写成范文或凭空扩写。不达标时退回原文（不做校正）。
+ */
+function limitTranscriptCorrection(candidate: string, transcript: string): string {
+  const cleaned = candidate.trim().slice(0, 3000);
+  const source = transcript.trim();
+  if (!cleaned || !source) return source;
+  const tokens = (s: string) => s.toLowerCase().replace(/[^a-z0-9']/g, ' ').split(/\s+/).filter(Boolean);
+  const A = tokens(cleaned);
+  const B = tokens(source);
+  if (A.length < 2 || B.length < 2) return source;
+  const ratio = A.length / B.length;
+  if (ratio < 0.55 || ratio > 1.7) return source;
+  const setA = new Set(A);
+  const setB = new Set(B);
+  let inter = 0;
+  for (const w of setA) if (setB.has(w)) inter += 1;
+  const union = new Set([...setA, ...setB]).size;
+  const jaccard = union ? inter / union : 0;
+  return jaccard >= 0.3 ? cleaned : source;
+}
+
 /** 模型常漂移字段名与枚举，先归一化再用 schema 校验，避免整段反馈被丢弃。 */
 function normalizeTurn(input: unknown, request: CoachRequest): unknown {
   if (!input || typeof input !== 'object') return input;
@@ -229,6 +253,7 @@ function normalizeTurn(input: unknown, request: CoachRequest): unknown {
     ack: asText(raw.ack) || asText(raw.summary) || '已收到这次回答，下面给出一个优先改进点。',
     errors,
     improved_answer_en: limitAnswerExpansion(asText(raw.improved_answer_en), request.transcript),
+    corrected_transcript: limitTranscriptCorrection(asText(raw.corrected_transcript), request.transcript),
     ...(asText(raw.role_reply_en) ? { role_reply_en: asText(raw.role_reply_en) } : {}),
     ...(asText(raw.followup_question_en) ? { followup_question_en: asText(raw.followup_question_en) } : {}),
     ...(asText(raw.next_question_en) ? { next_question_en: asText(raw.next_question_en) } : {}),
@@ -265,7 +290,7 @@ export class OpenAICompatibleCoach implements CoachProvider {
           body: JSON.stringify({
             model: this.config.model, temperature: 0.2, response_format: { type: 'json_object' },
             messages: [
-              { role: 'system', content: 'You are an English speaking coach. Return one JSON object only. The server controls flow and objectives. Give at most two errors and exactly one next_action. Never invent interview results. Pronunciation evidence must be audio when assessment exists, otherwise unverified. improved_answer_en must be a lightly polished version of the original answer: keep the same ideas, structure, length and level; fix grammar, word choice and flow only; do not add new information, examples, details or extra sentences, and do not turn it into a model essay. Also fill the analysis object: assess only the dimensions relevant to the question type, mark content points that were covered, list 2-4 genuinely reusable chunks with a Chinese translation in meaning_zh, state communication goals, and add technical notes plus likely follow-up interview questions when relevant.' },
+              { role: 'system', content: 'You are an English speaking coach. Return one JSON object only. The server controls flow and objectives. Give at most two errors and exactly one next_action. Never invent interview results. Pronunciation evidence must be audio when assessment exists, otherwise unverified. improved_answer_en must be a lightly polished version of the original answer: keep the same ideas, structure, length and level; fix grammar, word choice and flow only; do not add new information, examples, details or extra sentences, and do not turn it into a model essay. Also return corrected_transcript: a proofread copy of the transcript that fixes only obvious speech-recognition mishearings and grammatical/word-choice problems that make the text nonsensical or ungrammatical. Keep the same meaning, ideas, sentence count and approximate length as the transcript; do not add new ideas, examples or extra sentences; if the transcript is already clear, return it unchanged. When low_score_words are provided, treat them as genuinely mispronounced and leave them as-is. Also fill the analysis object: assess only the dimensions relevant to the question type, mark content points that were covered, list 2-4 genuinely reusable chunks with a Chinese translation in meaning_zh, state communication goals, and add technical notes plus likely follow-up interview questions when relevant.' },
               { role: 'user', content: JSON.stringify({
                 mode: request.mode, question_type: request.questionType, objective: request.objective, question: request.promptEn,
                 transcript: request.transcript, transcript_source: request.transcriptSource, has_audio_assessment: request.hasAudioAssessment,
@@ -273,7 +298,7 @@ export class OpenAICompatibleCoach implements CoachProvider {
                 recent_summaries: request.recentSummaries ?? [], correction_note: attempt > 0 ? String(lastError).slice(0, 300) : undefined,
                 schema: {
                   ack: 'string (required)', errors: '[{type:part_of_speech|collocation|tense|structure|pronunciation|word_choice, quote, correction, why_zh, chunk?, evidence:text|audio|unverified}]',
-                  improved_answer_en: 'string', role_reply_en: 'string?', followup_question_en: 'string?',
+                  improved_answer_en: 'string', corrected_transcript: 'string (proofread copy of the transcript; fix ASR mishearings and obvious grammar only, keep same meaning/length, unchanged if already clear)', role_reply_en: 'string?', followup_question_en: 'string?',
                   star_feedback: '{missing: (situation|task|action|result)[], pending_result: boolean}?',
                   next_action: 'reanswer_same_question|answer_followup|next_question|finish_day', mastery: 'shaky|stable?',
                   analysis: {

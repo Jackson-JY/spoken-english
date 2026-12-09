@@ -182,6 +182,13 @@ function PlaybackAndTranscript({ attempt }: { attempt: Attempt }) {
       <div className="section-heading"><div><span className="eyebrow">识别文本核对</span><h2>系统识别内容</h2></div><Badge tone="info">只读</Badge></div>
       {review?.topic_relevance === 'off_topic' && <InlineNotice tone="warning"><strong>识别内容可能偏离题目</strong><span>{review.topic_note_zh ?? '内容与本题相关性较低，已按未完成内容处理并扣分。'}</span></InlineNotice>}
       {transcript ? <p className="transcript-text">{transcript}</p> : <p className="muted">服务端未返回识别文本。</p>}
+      {review && review.corrections.filter((c) => c.applied).length > 0 && (
+        <ul className="transcript-corrections" aria-label="自动校正对照">
+          {review.corrections.filter((c) => c.applied).map((c, i) => (
+            <li key={i}><span className="muted heard">{c.heard}</span><span className="arrow">→</span><strong>{c.corrected}</strong></li>
+          ))}
+        </ul>
+      )}
       <p className="form-hint">{review?.note_zh ?? '本次未包含自动核对结果，展示原始识别文本。'}</p>
     </section>
   </>;

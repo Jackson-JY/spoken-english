@@ -107,6 +107,27 @@ describe('transcript review', () => {
     expect(review.corrected).toContain('message queue');
     expect(review.corrected).not.toContain('mesage');
   });
+
+  it('adopts an LLM proofread when it stays close to the original transcript', () => {
+    const review = reviewTranscript({
+      transcript: 'my spoke to English is not very good and I want to improve.',
+      words: [],
+      llmCorrected: 'My spoken English is not very good and I want to improve it.',
+    });
+    expect(review.corrected).toContain('spoken English');
+    expect(review.corrections.some((item) => item.heard.includes('spoke'))).toBe(true);
+    expect(review.note_zh).toContain('AI');
+  });
+
+  it('rejects an LLM proofread that rewrites the answer into a different sentence', () => {
+    const review = reviewTranscript({
+      transcript: 'my spoke to English is not very good.',
+      words: [],
+      llmCorrected: 'Effective communication in English requires consistent daily practice and immersion in authentic contexts.',
+    });
+    expect(review.corrected).toContain('spoke');
+    expect(review.corrections.filter((item) => item.applied).length).toBe(0);
+  });
 });
 
 describe('attempt analysis builder', () => {

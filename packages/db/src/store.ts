@@ -512,7 +512,8 @@ export class Store {
         fluency,
         coach: {
           ack: input.coach.ack, errors: input.coach.errors,
-          improved_answer_en: input.coach.improved_answer_en, analysis: input.coach.analysis ?? null,
+          improved_answer_en: input.coach.improved_answer_en,
+          corrected_transcript: input.coach.corrected_transcript, analysis: input.coach.analysis ?? null,
         },
         errorHistory: await store.errorHistory(processing.attempt.user_id),
       });

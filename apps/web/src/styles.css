@@ -234,6 +234,10 @@ code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size
 .processing-step strong { display: block; margin-top: 3px; }
 .processing-step p { color: var(--neutral-500); font-size: 13px; margin: 4px 0 16px; }
 .transcript-text { color: var(--neutral-700); line-height: 1.8; }
+.transcript-corrections { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.transcript-corrections li { display: flex; align-items: center; gap: 8px; font-size: 13px; flex-wrap: wrap; }
+.transcript-corrections .heard { text-decoration: line-through; }
+.transcript-corrections .arrow { color: var(--neutral-400); }
 .failure-card .state-panel { min-height: 220px; padding-top: 10px; }
 .score-card { display: grid; gap: 20px; }
 .overall-score { min-width: 130px; text-align: center; padding: 10px; border-radius: var(--radius-md); background: var(--primary-50); display: flex; flex-direction: column; justify-content: center; }

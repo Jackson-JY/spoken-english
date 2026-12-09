@@ -144,6 +144,7 @@ export const coachTurnSchema = z.object({
   ack: z.string().max(160),
   errors: z.array(coachErrorSchema).max(2),
   improved_answer_en: z.string().max(1000),
+  corrected_transcript: z.string().max(3000).optional(),
   role_reply_en: z.string().max(400).optional(),
   followup_question_en: z.string().max(300).optional(),
   star_feedback: z.object({
